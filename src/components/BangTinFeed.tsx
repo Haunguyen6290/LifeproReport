@@ -120,7 +120,7 @@ export function BangTinFeed() {
     if (!confirm(`Xóa bài "${p.title || p.content.slice(0, 40)}..."? Bình luận kèm theo cũng bị xóa.`)) return;
     try {
       const atts = imgMap[p.id] ?? [];
-      for (const a of atts) { try { await supabase.storage.from('attachments').remove([a.public_url.split('/attachments/')[1] ?? '']); } catch {} }
+      for (const a of atts) { try { const p = a.public_url.split('/attachments/')[1] ?? ''; await supabase.storage.from('attachments').remove([p, p.replace(/\.jpg$/, '_t.jpg')]); } catch {} }
       await supabase.from('bulletin_posts').delete().eq('id', p.id);
       load();
     } catch (e: any) { setMsg(e?.message ?? String(e)); }

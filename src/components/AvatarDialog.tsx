@@ -30,13 +30,13 @@ export function AvatarDialog({ open, onClose }: { open: boolean; onClose: () => 
     try {
       // compress nhẹ
       const bmp = await createImageBitmap(f);
-      const scale = Math.min(1, 512 / Math.max(bmp.width, bmp.height));
+      const scale = Math.min(1, 192 / Math.max(bmp.width, bmp.height));
       const w = Math.round(bmp.width * scale), h = Math.round(bmp.height * scale);
       const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
       canvas.getContext('2d')!.drawImage(bmp, 0, 0, w, h);
-      const blob: Blob = await new Promise((res) => canvas.toBlob((b) => res(b!), 'image/jpeg', 0.85));
+      const blob: Blob = await new Promise((res) => canvas.toBlob((b) => res(b!), 'image/jpeg', 0.8));
       const path = `${userId}/${Date.now()}.jpg`;
-      const { error: upErr } = await supabase.storage.from('avatars').upload(path, blob, { contentType: 'image/jpeg', upsert: true });
+      const { error: upErr } = await supabase.storage.from('avatars').upload(path, blob, { contentType: 'image/jpeg', upsert: true, cacheControl: '31536000' });
       if (upErr) throw upErr;
       const url = supabase.storage.from('avatars').getPublicUrl(path).data.publicUrl;
       const { error: updErr } = await supabase.from('profiles').update({ avatar_url: url }).eq('id', userId);

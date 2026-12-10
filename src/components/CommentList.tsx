@@ -6,6 +6,7 @@ import { AttachmentInput } from './AttachmentInput';
 import { MentionInput } from './MentionInput';
 import { Avatar } from './Avatar';
 import { ImageLightbox } from './ImageLightbox';
+import { ThumbImg } from './ThumbImg';
 import { uploadImage, imagesFromPaste } from '@/lib/upload-image';
 import { notifyTelegram } from '@/lib/notify';
 import { fmtCommentTimeVN } from '@/lib/time';
@@ -188,7 +189,7 @@ export function CommentList({ targetType, targetId, initialComments }: { targetT
               <p className="whitespace-pre-wrap text-[13px] leading-[1.45] text-slate-900">{renderContent(c.content, profiles)}</p>
             </div>
             {c.images && c.images.length > 0 && (
-              <div className="mt-1.5 flex flex-wrap gap-1.5">{c.images.map((im) => <button key={im.id} type="button" onClick={() => { setLightboxSrcs(c.images!.map((x) => x.public_url)); setLightboxIdx(c.images!.findIndex((x) => x.id === im.id)); }}><img src={im.public_url} alt="ảnh" className="h-14 w-14 rounded object-cover ring-1 ring-slate-200 hover:opacity-90" /></button>)}</div>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">{c.images.map((im) => <button key={im.id} type="button" onClick={() => { setLightboxSrcs(c.images!.map((x) => x.public_url)); setLightboxIdx(c.images!.findIndex((x) => x.id === im.id)); }}><ThumbImg src={im.public_url} alt="ảnh" className="h-14 w-14 rounded object-cover ring-1 ring-slate-200 hover:opacity-90" /></button>)}</div>
             )}
             <div className="mt-1 flex flex-wrap items-center gap-3 px-1 text-xs text-slate-500">
               <span>{fmtCommentTimeVN(c.created_at)}{c.edited_at && ' (đã sửa)'}</span>

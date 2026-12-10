@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { supabase } from '@/lib/supabase/client';
+import { uploadImage } from '@/lib/upload-image';
+import { ThumbImg } from '@/components/ThumbImg';
 
 type Uploaded = { storage_path: string; public_url: string };
 
@@ -11,17 +12,6 @@ export function AttachmentInput({ value, onChange, perRow }: { value: Uploaded[]
   useEffect(() => {
     setPreviews(value.map((a) => ({ url: a.public_url, busy: false })));
   }, [value]);
-
-  async function compress(file: File): Promise<Blob> {
-    const img = await createImageBitmap(file);
-    const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
-    const w = Math.round(img.width * scale), h = Math.round(img.height * scale);
-    const canvas = document.createElement('canvas');
-    canvas.width = w; canvas.height = h;
-    const ctx = canvas.getContext('2d')!;
-    ctx.drawImage(img, 0, 0, w, h);
-    return new Promise((res) => canvas.toBlob((b) => res(b!), 'image/jpeg', 0.8));
-  }
 
   async function uploadFiles(files: FileList | File[]) {
     setErr('');
@@ -35,12 +25,7 @@ export function AttachmentInput({ value, onChange, perRow }: { value: Uploaded[]
       onChange([...next]);
       setPreviews([...previews, ...newPreviews]);
       try {
-        const blob = await compress(f);
-        const path = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}.jpg`;
-        const { error } = await supabase.storage.from('attachments').upload(path, blob, { contentType: 'image/jpeg', upsert: true });
-        if (error) throw error;
-        const pub = supabase.storage.from('attachments').getPublicUrl(path).data.publicUrl;
-        next[idx] = { storage_path: path, public_url: pub };
+        next[idx] = await uploadImage(f);
         onChange([...next]);
       } catch (e: any) {
         setErr('Upload thất bại: ' + (e?.message ?? ''));
@@ -60,7 +45,7 @@ export function AttachmentInput({ value, onChange, perRow }: { value: Uploaded[]
       <div className="flex flex-wrap justify-end gap-2" style={{ maxWidth: perRow ? `${perRow * 88 + (perRow - 1) * 8}px` : undefined }}>
         {previews.map((p, i) => (
           <div key={i} className="relative h-20 w-20 shrink-0 overflow-hidden rounded-md border border-slate-200">
-            <img src={p.url} alt={`ảnh ${i + 1}`} className="h-full w-full object-cover" />
+            {p.url.startsWith('blob:') ? <img src={p.url} alt={`ảnh ${i + 1}`} className="h-full w-full object-cover" /> : <ThumbImg src={p.url} alt={`ảnh ${i + 1}`} className="h-full w-full object-cover" />}
             {p.busy && <div className="absolute inset-0 grid place-items-center bg-black/40 text-xs text-white">đang tải…</div>}
             <button type="button" onClick={() => remove(i)} aria-label="Xóa ảnh" className="absolute right-1 top-1 grid h-5 w-5 place-items-center rounded-full bg-black/60 text-white">×</button>
           </div>

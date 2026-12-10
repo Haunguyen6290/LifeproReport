@@ -30,7 +30,7 @@ export function Avatar({ name, src, size = 32, viewable = false }: { name: strin
   const clickable = viewable && !!src;
 
   const inner = src ? (
-    <img src={src} alt={name} width={size} height={size} className="shrink-0 rounded-full object-cover" style={{ width: size, height: size }} />
+    <img src={src} alt={name} width={size} height={size} loading="lazy" decoding="async" className="shrink-0 rounded-full object-cover" style={{ width: size, height: size }} />
   ) : (
     <span
       aria-hidden

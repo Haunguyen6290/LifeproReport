@@ -81,13 +81,13 @@ CẢNH BÁO: Nếu nhân viên vừa đổi mật khẩu, thao tác này sẽ gh
     if (file.size > 4 * 1024 * 1024) { setMsg('Ảnh tối đa 4MB.'); return; }
     try {
       const bmp = await createImageBitmap(file);
-      const scale = Math.min(1, 512 / Math.max(bmp.width, bmp.height));
+      const scale = Math.min(1, 192 / Math.max(bmp.width, bmp.height));
       const w = Math.round(bmp.width * scale), h = Math.round(bmp.height * scale);
       const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
       canvas.getContext('2d')!.drawImage(bmp, 0, 0, w, h);
-      const blob: Blob = await new Promise((res) => canvas.toBlob((b) => res(b!), 'image/jpeg', 0.85));
+      const blob: Blob = await new Promise((res) => canvas.toBlob((b) => res(b!), 'image/jpeg', 0.8));
       const path = `avatars/${u.id}/${Date.now()}.jpg`;
-      const { error: upErr } = await supabase.storage.from('avatars').upload(path, blob, { contentType: 'image/jpeg', upsert: false });
+      const { error: upErr } = await supabase.storage.from('avatars').upload(path, blob, { contentType: 'image/jpeg', upsert: false, cacheControl: '31536000' });
       if (upErr) { setMsg('Upload thất bại: ' + upErr.message); return; }
       const pubUrl = supabase.storage.from('avatars').getPublicUrl(path).data.publicUrl;
       await adminPost({ action: 'update', id: u.id, patch: { avatar_url: pubUrl } });
