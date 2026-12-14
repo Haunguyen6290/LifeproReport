@@ -28,6 +28,7 @@ export async function GET(req: NextRequest) {
   const limitRaw = parseInt(sp.get('limit') || '50', 10);
   const searchRaw = sp.get('search') || '';
   const activated = sp.get('activated'); // 'true' | 'false' | null (all)
+  const status = sp.get('status'); // 'paused' | null
 
   // Validate pagination
   const page = Math.max(isNaN(pageRaw) ? 1 : pageRaw, 1);
@@ -42,6 +43,9 @@ export async function GET(req: NextRequest) {
   // Filter by activated
   if (activated === 'true') query = query.eq('is_activated', true);
   if (activated === 'false') query = query.eq('is_activated', false);
+
+  // Filter by status (paused = inactive / returned / defective)
+  if (status === 'paused') query = query.in('status', ['inactive', 'returned', 'defective']);
 
   // Search - escape special PostgREST characters in ilike pattern
   if (search) {

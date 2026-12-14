@@ -74,14 +74,15 @@ const fmtDate = (d: string) => new Date(d).toLocaleString('vi-VN', {
 });
 
 const fmtGB = (gb: number | null) => gb ? `${gb.toFixed(2)} GB` : '—';
-const fmtMB = (mb: number | null) => mb ? `${(mb / 1024).toFixed(2)} GB` : '—';
+const isPausedStatus = (s?: string | null) => s === 'inactive' || s === 'returned' || s === 'defective';
 
 type Props = {
   boxId: string;
   onClose: () => void;
+  onUpdated?: () => void;
 };
 
-export function BoxDetailDialog({ boxId, onClose }: Props) {
+export function BoxDetailDialog({ boxId, onClose, onUpdated }: Props) {
   const { can } = useAuth();
   const [box, setBox] = useState<Box | null>(null);
   const [loading, setLoading] = useState(true);
@@ -91,6 +92,7 @@ export function BoxDetailDialog({ boxId, onClose }: Props) {
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [togglingStatus, setTogglingStatus] = useState(false);
   const [editForm, setEditForm] = useState({
     box_name: '',
     customer_name: '',
@@ -121,8 +123,8 @@ export function BoxDetailDialog({ boxId, onClose }: Props) {
       const j = await r.json();
       if (r.ok) {
         alert('Đã xóa box.');
+        onUpdated?.();
         onClose();
-        window.location.reload();
       } else {
         alert(j.error ?? 'Lỗi xóa box');
       }
@@ -130,6 +132,40 @@ export function BoxDetailDialog({ boxId, onClose }: Props) {
       alert(e?.message ?? 'Lỗi');
     } finally {
       setDeleting(false);
+    }
+  }
+
+  async function handleToggleStatus() {
+    if (!box) return;
+    const paused = isPausedStatus(box.status);
+    const nextStatus = paused ? 'active' : 'inactive';
+    if (!paused) {
+      const label = box.serial_number || box.android_id || boxId.slice(0, 8);
+      if (!confirm(`Tạm dừng box "${label}"? Box sẽ chuyển sang trạng thái Đã tạm dừng.`)) return;
+    }
+    setTogglingStatus(true);
+    try {
+      const { data } = await supabase.auth.getSession();
+      const token = data.session?.access_token ?? '';
+      const r = await fetch(`/api/box/${boxId}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      const j = await r.json();
+      if (r.ok) {
+        await loadBox();
+        onUpdated?.();
+      } else {
+        alert(j.error ?? 'Lỗi cập nhật trạng thái');
+      }
+    } catch (e: unknown) {
+      alert(e instanceof Error ? e.message : 'Lỗi');
+    } finally {
+      setTogglingStatus(false);
     }
   }
 
@@ -191,7 +227,8 @@ export function BoxDetailDialog({ boxId, onClose }: Props) {
       const j = await r.json();
       if (r.ok) {
         alert('Đã kích hoạt thành công!');
-        loadBox();
+        await loadBox();
+        onUpdated?.();
         setActivationCode('');
       } else {
         alert(j.error ?? 'Lỗi kích hoạt');
@@ -219,7 +256,8 @@ export function BoxDetailDialog({ boxId, onClose }: Props) {
       const j = await r.json();
       if (r.ok) {
         alert('Đã lưu thành công!');
-        loadBox();
+        await loadBox();
+        onUpdated?.();
         setEditing(false);
       } else {
         alert(j.error ?? 'Lỗi lưu');
@@ -254,6 +292,23 @@ export function BoxDetailDialog({ boxId, onClose }: Props) {
         <div className="sticky top-0 bg-white border-b px-6 py-4 flex items-center justify-between">
           <h2 className="text-xl font-semibold text-[#0f2a4a]">Chi tiết Android Box</h2>
           <div className="flex items-center gap-2">
+            {box && (
+              <button
+                onClick={handleToggleStatus}
+                disabled={togglingStatus}
+                className={`rounded-md border px-3 py-1.5 text-sm font-semibold disabled:opacity-50 ${
+                  isPausedStatus(box.status)
+                    ? 'border-emerald-300 text-emerald-700 hover:bg-emerald-50'
+                    : 'border-amber-300 text-amber-700 hover:bg-amber-50'
+                }`}
+              >
+                {togglingStatus
+                  ? 'Đang xử lý...'
+                  : isPausedStatus(box.status)
+                    ? 'Mở lại'
+                    : 'Tạm dừng'}
+              </button>
+            )}
             {canDelete && box && (
               <button
                 onClick={handleDelete}
@@ -297,8 +352,16 @@ export function BoxDetailDialog({ boxId, onClose }: Props) {
                   {box.is_activated ? 'Đã kích hoạt' : 'Chưa kích hoạt'}
                 </span>
                 {box.status && (
-                  <span className="inline-flex items-center rounded-full px-3 py-1 text-xs font-medium bg-blue-100 text-blue-800">
-                    {box.status === 'active' ? 'Hoạt động' : box.status === 'warranty' ? 'Bảo hành' : box.status === 'inactive' ? 'Ngừng' : box.status}
+                  <span className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-medium ${
+                    isPausedStatus(box.status)
+                      ? 'bg-red-100 text-red-700'
+                      : 'bg-blue-100 text-blue-800'
+                  }`}>
+                    {isPausedStatus(box.status)
+                      ? 'Đã tạm dừng'
+                      : box.status === 'warranty'
+                        ? 'Bảo hành'
+                        : 'Hoạt động'}
                   </span>
                 )}
               </div>
@@ -331,6 +394,18 @@ export function BoxDetailDialog({ boxId, onClose }: Props) {
                     <div><span className="text-slate-600">Nhà SX:</span> {box.device_manufacturer}</div>
                     <div><span className="text-slate-600">Android:</span> {box.android_version} {box.android_sdk_int ? `(SDK ${box.android_sdk_int})` : ''}</div>
                     <div><span className="text-slate-600">App:</span> {box.app_version_name} (build {box.app_version_code})</div>
+                    {(box.metadata?.bluetooth_name || box.metadata?.device_name) && (
+                      <div>
+                        <span className="text-slate-600">Bluetooth:</span>{' '}
+                        <span className="font-medium">{box.metadata.bluetooth_name || box.metadata.device_name}</span>
+                      </div>
+                    )}
+                    {box.metadata?.mvtube_version && (
+                      <div>
+                        <span className="text-slate-600">MVtube:</span>{' '}
+                        v{String(box.metadata.mvtube_version).trim().replace(/^v/i, '')}
+                      </div>
+                    )}
                   </div>
                 </div>
 

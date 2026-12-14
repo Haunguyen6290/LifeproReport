@@ -17,6 +17,7 @@ type Box = {
   app_version_name: string;
   activation_code: string | null;
   is_activated: boolean;
+  status?: string | null;
   first_seen_at: string;
   last_seen_at: string;
   activated_at: string | null;
@@ -34,6 +35,7 @@ type Stats = {
 
 const fmt = (n: number) => n.toLocaleString('vi-VN');
 const fmtDate = (d: string) => new Date(d).toLocaleString('vi-VN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+const isPausedStatus = (s?: string | null) => s === 'inactive' || s === 'returned' || s === 'defective';
 
 function BoxList() {
   const [boxes, setBoxes] = useState<Box[]>([]);
@@ -43,7 +45,7 @@ function BoxList() {
   const [totalPages, setTotalPages] = useState(1);
   const [search, setSearch] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
-  const [filterActivated, setFilterActivated] = useState<string>('all'); // 'all' | 'true' | 'false'
+  const [filterActivated, setFilterActivated] = useState<string>('all'); // 'all' | 'true' | 'false' | 'paused'
   const [selectedBoxId, setSelectedBoxId] = useState<string | null>(null);
 
   async function loadStats() {
@@ -62,7 +64,8 @@ function BoxList() {
       const { data } = await supabase.auth.getSession();
       const token = data.session?.access_token ?? '';
       const params = new URLSearchParams({ page: String(page), limit: '50', search: appliedSearch });
-      if (filterActivated !== 'all') params.set('activated', filterActivated);
+      if (filterActivated === 'paused') params.set('status', 'paused');
+      else if (filterActivated !== 'all') params.set('activated', filterActivated);
       const r = await fetch(`/api/box/list?${params}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
       const j = await r.json();
       if (r.ok) {
@@ -112,8 +115,8 @@ function BoxList() {
 
       {/* Filter + Search */}
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <div className="flex gap-2">
-          {[['all', 'Tất cả'], ['false', 'Chưa kích hoạt'], ['true', 'Đã kích hoạt']].map(([val, label]) => (
+        <div className="flex flex-wrap gap-2">
+          {[['all', 'Tất cả'], ['false', 'Chưa kích hoạt'], ['true', 'Đã kích hoạt'], ['paused', 'Đã tạm dừng']].map(([val, label]) => (
             <button
               key={val}
               onClick={() => { setFilterActivated(val); setPage(1); }}
@@ -166,11 +169,16 @@ function BoxList() {
                   <td className="whitespace-nowrap px-3 py-2 text-xs text-slate-600">{fmtDate(box.first_seen_at)}</td>
                   <td className="whitespace-nowrap px-3 py-2 text-xs text-slate-600">{fmtDate(box.last_seen_at)}</td>
                   <td className="whitespace-nowrap px-3 py-2">
-                    {box.is_activated ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-green-100 px-2 py-1 text-xs font-semibold text-green-700">✓ Đã kích hoạt</span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-700">⚠ Chưa kích hoạt</span>
-                    )}
+                    <div className="flex items-center gap-1.5">
+                      {isPausedStatus(box.status) && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-1 text-xs font-semibold text-red-700">Đã tạm dừng</span>
+                      )}
+                      {box.is_activated ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-green-100 px-2 py-1 text-xs font-semibold text-green-700">✓ Đã kích hoạt</span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-700">⚠ Chưa kích hoạt</span>
+                      )}
+                    </div>
                   </td>
                   <td className="whitespace-nowrap px-3 py-2">
                     <button
@@ -213,6 +221,7 @@ function BoxList() {
         <BoxDetailDialog
           boxId={selectedBoxId}
           onClose={() => setSelectedBoxId(null)}
+          onUpdated={() => { loadBoxes(); loadStats(); }}
         />
       )}
     </div>
