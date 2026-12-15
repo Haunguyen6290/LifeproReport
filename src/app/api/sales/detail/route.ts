@@ -1,21 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
 import { normMa } from '@/lib/norm-ma';
-
-const URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-const SRV = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const ANON = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!;
-const adminC = () => createClient(URL, SRV, { auth: { autoRefreshToken: false, persistSession: false } });
-async function checkPerm(req: NextRequest): Promise<boolean> {
-  const token = (req.headers.get('authorization') ?? '').replace(/^Bearer /i, '').trim();
-  if (!token) return false;
-  const anon = createClient(URL, ANON, { auth: { autoRefreshToken: false, persistSession: false } });
-  const { data: u } = await anon.auth.getUser(token);
-  if (!u.user) return false;
-  const { data: prof } = await adminC().from('profiles').select('roles!inner(permissions)').eq('id', u.user.id).single();
-  const perms = ((prof as any)?.roles?.permissions ?? []) as string[];
-  return perms.includes('bao_cao_ban_hang') || perms.includes('xem_tai_chinh') || perms.includes('quan_ly_cai_dat');
-}
+import { fetchAllPaged, requireActivePerm } from '@/lib/api-auth';
+import { createAdminClient } from '@/lib/supabase/admin';
 
 /** Nhãn sản phẩm chuẩn: "[MÃ] Tên" (Tên đã bỏ phần [MÃ] lặp đầu nếu có). */
 function spLabel(maVt: unknown, tenVt: unknown): string {
@@ -49,9 +35,11 @@ async function fetchAllRows(admin: any, from: string, to: string) {
 async function nodeFallback(admin: any, from: string, to: string, selKd: string[], selVung: string[], selNhom: string[], selKh: string[], selSp: string[], search: string, page: number, limit: number, selMaNorm: string[]) {
   const rows = await fetchAllRows(admin, from, to);
   try {
-    const { data: custs } = await admin.from('customers').select('ma_kh, tinh_thanh').limit(20000);
+    const custRes = await fetchAllPaged<{ ma_kh: string; tinh_thanh: string | null }>((f, t) =>
+      admin.from('customers').select('ma_kh, tinh_thanh').order('ma_kh').range(f, t),
+    );
     const custTinh = new Map<string, string>();
-    for (const c of (custs ?? []) as { ma_kh: string; tinh_thanh: string | null }[]) {
+    for (const c of custRes.data) {
       const ma = String(c.ma_kh ?? '').trim();
       const tinh = String(c.tinh_thanh ?? '').trim();
       if (ma && tinh) custTinh.set(ma, tinh);
@@ -88,12 +76,15 @@ async function nodeFallback(admin: any, from: string, to: string, selKd: string[
 }
 
 export async function POST(req: NextRequest) {
-  if (!(await checkPerm(req))) return NextResponse.json({ error: 'Không có quyền' }, { status: 403 });
+  const auth = await requireActivePerm(req, ['bao_cao_ban_hang', 'xem_tai_chinh', 'quan_ly_cai_dat']);
+  if (!auth.ok) return NextResponse.json({ error: auth.error || 'Không có quyền' }, { status: auth.status ?? 403 });
   try {
     const body = await req.json();
-    const from = String(body.from ?? '');
-    const to = String(body.to ?? '');
-    if (!from || !to) return NextResponse.json({ error: 'Thiếu from/to' }, { status: 400 });
+    const from = String(body.from ?? '').trim();
+    const to = String(body.to ?? '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+      return NextResponse.json({ error: 'Thiếu hoặc sai định dạng from/to (YYYY-MM-DD)' }, { status: 400 });
+    }
     const page = Math.max(1, Number(body.page ?? 1));
     const limit = Math.min(200, Math.max(1, Number(body.limit ?? 20)));
     const selKd: string[] = Array.isArray(body.kd) ? body.kd : [];
@@ -106,29 +97,27 @@ export async function POST(req: NextRequest) {
       ? body.ma_kh_norm.map((s: unknown) => normMa(s)).filter(Boolean)
       : [];
 
-    const admin = createClient(URL, SRV, { auth: { autoRefreshToken: false, persistSession: false } }) as any;
+    const admin = createAdminClient() as any;
 
-    // Ưu tiên hàm SQL (DB tự lọc + phân trang). Nếu chưa chạy migration 0020 thì fallback Node.
-    try {
-      const { data, error } = await admin.rpc('sales_detail', {
-        p_from: from, p_to: to,
-        p_kd: selKd.length ? selKd : null,
-        p_vung: selVung.length ? selVung : null,
-        p_nhom: selNhom.length ? selNhom : null,
-        p_kh: selKh.length ? selKh : null,
-        p_sp: selSp.length ? selSp : null,
-        p_search: search || null,
-        p_page: page, p_limit: limit,
-        p_ma_kh_norm: maNorm.length ? maNorm : null,
-      });
-      if (!error && data) {
-        return NextResponse.json({ ...(data as any), page, limit });
-      }
-      if (error && String((error as any).code) !== 'PGRST202' && String((error as any).code) !== '42883') throw error;
-    } catch (rpcErr: any) {
-      if (String(rpcErr?.code) !== 'PGRST202' && String(rpcErr?.code) !== '42883') {
-        // lỗi khác -> vẫn thử fallback Node
-      }
+    const { data, error } = await admin.rpc('sales_detail', {
+      p_from: from, p_to: to,
+      p_kd: selKd.length ? selKd : null,
+      p_vung: selVung.length ? selVung : null,
+      p_nhom: selNhom.length ? selNhom : null,
+      p_kh: selKh.length ? selKh : null,
+      p_sp: selSp.length ? selSp : null,
+      p_search: search || null,
+      p_page: page, p_limit: limit,
+      p_ma_kh_norm: maNorm.length ? maNorm : null,
+    });
+    if (!error && data) {
+      return NextResponse.json({ ...(data as any), page, limit });
+    }
+    if (error) {
+      const code = String((error as any).code ?? '');
+      const msg = String((error as any).message ?? '');
+      const isMissing = code === 'PGRST202' || code === '42883' || msg.includes('not find') || msg.includes('does not exist');
+      if (!isMissing) return NextResponse.json({ error: msg || 'Lỗi tải chi tiết' }, { status: 500 });
     }
 
     const result = await nodeFallback(admin, from, to, selKd, selVung, selNhom, selKh, selSp, search.toLowerCase(), page, limit, maNorm);

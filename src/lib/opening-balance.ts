@@ -63,7 +63,9 @@ export function parseOpeningSheet(table: unknown[][]): OpeningParse {
     const extra: Record<string, string> = {};
     for (const [k, v] of Object.entries(o)) {
       if (k === 'MaKH' || k === 'TenKH' || k === 'DuNo' || k === 'DuCo') continue;
-      const sv = (v instanceof Date ? v.toISOString().slice(0, 10) : String(v ?? '')).trim();
+      const sv = (v instanceof Date && !isNaN(v.getTime())
+        ? `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`
+        : String(v ?? '')).trim();
       if (sv) extra[k] = k === 'SDT' ? fmtPhone(sv) : sv;
     }
     out.rows.push({ ma_kh: ma, ten_kh: ten, du_no: no - co, extra });

@@ -36,6 +36,10 @@ export function isAllowedName(raw: string, allowed: string[]): boolean {
 }
 
 export function saleMonthFromDate(d: string | Date): string {
+  if (typeof d === 'string') {
+    const s = d.trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 7);
+  }
   const x = new Date(d);
   if (isNaN(x.getTime())) return '';
   return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}`;

@@ -1,24 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
 import * as XLSX from 'xlsx';
 import { parseTk131Sheet, parseDataKHSheet, type RcvRow } from '@/lib/receivable-import';
+import { fetchAllPaged, requireActivePerm } from '@/lib/api-auth';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { normMaKH } from '@/lib/makh';
 
-const URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-const SRV = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const ANON = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!;
-const admin = () => createClient(URL, SRV, { auth: { autoRefreshToken: false, persistSession: false } });
-
-// Kiểm quyền phía server: chỉ cho import khi có "Import Excel Tài chính" hoặc "Quản lý cài đặt".
-async function checkImportPerm(req: NextRequest): Promise<boolean> {
-  const token = (req.headers.get('authorization') ?? '').replace(/^Bearer /i, '').trim();
-  if (!token) return false;
-  const anon = createClient(URL, ANON, { auth: { autoRefreshToken: false, persistSession: false }, global: { headers: { Authorization: `Bearer ${token}` } } });
-  const { data: u } = await anon.auth.getUser(token);
-  if (!u.user) return false;
-  const { data: prof } = await admin().from('profiles').select('roles!inner(permissions)').eq('id', u.user.id).single();
-  const perms = ((prof as any)?.roles?.permissions ?? []) as string[];
-  return perms.includes('import_tai_chinh') || perms.includes('quan_ly_cai_dat');
-}
+const admin = () => createAdminClient();
 
 function findSheet(wb: XLSX.WorkBook): string | null {
   const names = wb.SheetNames;
@@ -45,12 +32,14 @@ function kiemTraCanDoi(rows: RcvRow[], soDuDauKy: number, coDauKy: boolean) {
 }
 
 export async function POST(req: NextRequest) {
-  if (!(await checkImportPerm(req))) return NextResponse.json({ error: 'Không có quyền import Tài chính (cần quyền Import Excel Tài chính)' }, { status: 403 });
+  const auth = await requireActivePerm(req, ['import_tai_chinh', 'quan_ly_cai_dat']);
+  if (!auth.ok) return NextResponse.json({ error: auth.error || 'Không có quyền import Tài chính (cần quyền Import Excel Tài chính)' }, { status: auth.status ?? 403 });
   try {
     const form = await req.formData();
     const file = form.get('file') as File | null;
     const mode = String(form.get('mode') ?? 'preview');
     if (!file) return NextResponse.json({ error: 'Chưa có file' }, { status: 400 });
+    if (file.size > 20 * 1024 * 1024) return NextResponse.json({ error: 'File quá lớn (>20MB)' }, { status: 400 });
 
     const wb = XLSX.read(Buffer.from(await file.arrayBuffer()), { type: 'buffer' });
     const sheetName = findSheet(wb);
@@ -88,8 +77,11 @@ export async function POST(req: NextRequest) {
 
     // ===== Phân tích mã KH lạ + tên trùng nhiều mã (để UI cho ông quyết định Thêm/Gộp/Bỏ qua) =====
     const db = admin();
-    const { data: kh } = await db.from('customers').select('ma_kh, ten_kh');
-    const dsKh = ((kh ?? []) as any[]).map((r) => ({ ma_kh: String(r.ma_kh ?? '').trim(), ten_kh: String(r.ten_kh ?? '').trim() }));
+    const khRes = await fetchAllPaged<{ ma_kh: string; ten_kh: string }>((from, to) =>
+      db.from('customers').select('ma_kh, ten_kh').order('ma_kh').range(from, to),
+    );
+    if (khRes.error) return NextResponse.json({ error: khRes.error.message }, { status: 500 });
+    const dsKh = khRes.data.map((r) => ({ ma_kh: normMaKH(r.ma_kh), ten_kh: String(r.ten_kh ?? '').trim() }));
     const maSet = new Set(dsKh.map((r) => r.ma_kh));
     const tenKhCu = new Map<string, string>(); // ten_kh (thường) -> ma_kh đầu tiên
     for (const r of dsKh) { const k = r.ten_kh.toLowerCase(); if (!tenKhCu.has(k)) tenKhCu.set(k, r.ma_kh); }
@@ -137,42 +129,56 @@ export async function POST(req: NextRequest) {
 
     // Đọc lựa chọn của ông chủ từ UI: exclude (bỏ qua) + merge (mã lạ -> mã cũ)
     let excludeMa = new Set<string>();
-    try { const arr = JSON.parse(String(form.get('exclude') ?? '[]')); if (Array.isArray(arr)) excludeMa = new Set(arr.map((v) => String(v))); } catch {}
+    try { const arr = JSON.parse(String(form.get('exclude') ?? '[]')); if (Array.isArray(arr)) excludeMa = new Set(arr.map((v) => normMaKH(v))); } catch {}
     let mergeMap = new Map<string, string>();
-    try { const o = JSON.parse(String(form.get('merge') ?? '{}')); if (o && typeof o === 'object') mergeMap = new Map(Object.entries(o).map(([k, v]) => [String(k), String(v)])); } catch {}
+    try { const o = JSON.parse(String(form.get('merge') ?? '{}')); if (o && typeof o === 'object') mergeMap = new Map(Object.entries(o).map(([k, v]) => [normMaKH(k), normMaKH(v)] as [string, string]).filter(([k, v]) => k && v)); } catch {}
 
-    // K2: liền mạch — file phải nối liền được với dữ liệu hệ thống đang có, xét theo 2 hướng:
-    //   (a) TRƯỚC file đã có dữ liệu  → đầu kỳ file phải khớp hệ thống tính tại minNgay
-    //   (b) SAU file đã có dữ liệu (xuất lại file phủ dài hơn) → cuối file phải khớp hệ thống tính tại maxNgay
-    // Hai lần import lấy file ở 2 thời điểm khác nhau là bình thường — chỉ chặn khi cả 2 phía đều lệch.
-    const { count: coDuLieuTruoc } = await db.from('receivable_rows').select('id', { count: 'exact', head: true }).lt('ngay', minNgay);
-    const { count: coDuLieuSau } = await db.from('receivable_rows').select('id', { count: 'exact', head: true }).gt('ngay', maxNgay);
-    const { data: baseBal } = await db.from('customer_base_balance').select('du_no');
-    const soDauKyHeThong = (baseBal ?? []).reduce((a: number, r: any) => a + Number(r.du_no || 0), 0);
+    // K2: liền mạch — phân trang đầy đủ (tránh cắt 1.000 dòng) + sửa công thức cuoiOk so với phát sinh DB thực tế
+    const [{ count: coDuLieuTruoc }, { count: coDuLieuSau }, baseBalRes] = await Promise.all([
+      db.from('receivable_rows').select('id', { count: 'exact', head: true }).lt('ngay', minNgay),
+      db.from('receivable_rows').select('id', { count: 'exact', head: true }).gt('ngay', maxNgay),
+      fetchAllPaged<{ du_no: number | null }>((from, to) =>
+        db.from('customer_base_balance').select('du_no').order('ma_kh').range(from, to),
+      ),
+    ]);
+    if (baseBalRes.error) return NextResponse.json({ error: baseBalRes.error.message }, { status: 500 });
+    const soDauKyHeThong = baseBalRes.data.reduce((a, r) => a + Number(r.du_no || 0), 0);
 
     if ((coDuLieuTruoc ?? 0) > 0 || (coDuLieuSau ?? 0) > 0) {
       if (!header.coDauKy) {
         return NextResponse.json({ blocked: true, preview: true, soDong: rows.length, tuNgay: minNgay, denNgay: maxNgay, kiemTra, canhBao, error: 'File không có dòng "Số dư đầu kỳ" để đối chiếu liền mạch — xuất lại file đủ dòng đầu kỳ' });
       }
-      const { data: prior } = await db.from('receivable_rows').select('so_no, so_co').lt('ngay', minNgay);
-      const psTruoc = (prior ?? []).reduce((a: number, r: any) => a + Number(r.so_no) - Number(r.so_co), 0);
+      const [priorRes, inRangeRes, laterRes] = await Promise.all([
+        fetchAllPaged<{ so_no: number; so_co: number }>((from, to) =>
+          db.from('receivable_rows').select('so_no, so_co').lt('ngay', minNgay).order('id').range(from, to),
+        ),
+        fetchAllPaged<{ so_no: number; so_co: number }>((from, to) =>
+          db.from('receivable_rows').select('so_no, so_co').gte('ngay', minNgay).lte('ngay', maxNgay).order('id').range(from, to),
+        ),
+        fetchAllPaged<{ so_no: number; so_co: number }>((from, to) =>
+          db.from('receivable_rows').select('so_no, so_co').gt('ngay', maxNgay).order('id').range(from, to),
+        ),
+      ]);
+      const rangeErr = priorRes.error || inRangeRes.error || laterRes.error;
+      if (rangeErr) return NextResponse.json({ error: rangeErr.message }, { status: 500 });
+
+      const psTruoc = priorRes.data.reduce((a, r) => a + Number(r.so_no || 0) - Number(r.so_co || 0), 0);
+      const psTrongVungDB = inRangeRes.data.reduce((a, r) => a + Number(r.so_no || 0) - Number(r.so_co || 0), 0);
+      const psSau = laterRes.data.reduce((a, r) => a + Number(r.so_no || 0) - Number(r.so_co || 0), 0);
+
       const heThongDau = soDauKyHeThong + psTruoc;
-      const khuongNoFile = rows.reduce((a, r) => a + r.so_no - r.so_co, 0); // Σ Nợ − Σ Có (bằng đầu kỳ → cuối kỳ)
-      const { data: later } = await db.from('receivable_rows').select('so_no, so_co').gt('ngay', maxNgay);
-      const psSau = (later ?? []).reduce((a: number, r: any) => a + Number(r.so_no) - Number(r.so_co), 0);
-      const heThongCuoi = heThongDau + khuongNoFile + psSau;
-      // Dung sai 0,1% (lệch nhỏ do cắt kỳ/làm tròn trong file) — chỉ cảnh báo khi lệch lớn thật
+      const khuongNoFile = rows.reduce((a, r) => a + r.so_no - r.so_co, 0);
+      const heThongCuoiDB = heThongDau + psTrongVungDB + psSau;
+      const fileCuoiVoiSau = header.soDuDauKy + khuongNoFile + psSau;
+
       const nguong = Math.max(1000000, Math.abs(header.soDuDauKy + khuongNoFile) * 0.001);
       const dauOk = Math.abs(heThongDau - header.soDuDauKy) <= nguong;
-      const cuoiOk = Math.abs(heThongCuoi - (header.soDuDauKy + khuongNoFile + psSau)) <= nguong;
-      // Chỉ chặn khi phía nào CÓ dữ liệu mà phía đó KHÔNG nối được:
-      //   + chỉ nhập thêm dữ liệu mới hơn   → phía trước nối là đủ
-      //   + xuất lại file phủ cả vùng cũ      → phía sau nối là đủ (tin file mới)
-      //   + sai cả 2 phía                     → file lạc dòng thời gian, chặn
+      const cuoiOk = Math.abs(heThongCuoiDB - fileCuoiVoiSau) <= nguong;
+
       const lechTruoc = (coDuLieuTruoc ?? 0) > 0 && !dauOk;
       const lechSau = (coDuLieuSau ?? 0) > 0 && !cuoiOk;
       if (lechTruoc && lechSau) {
-        kiemTra.push({ ten: 'Liền mạch dòng thời gian', ok: false, chiTiet: `File không nối với dữ liệu hệ thống: đầu kỳ ${header.soDuDauKy.toLocaleString('vi-VN')} (hệ thống ${heThongDau.toLocaleString('vi-VN')}) · cuối kỳ ${(header.soDuDauKy + khuongNoFile).toLocaleString('vi-VN')} (hệ thống ${heThongCuoi.toLocaleString('vi-VN')}). Có bút toán điều chỉnh lùi quá khứ? Chạy lại file phủ từ thời điểm điều chỉnh.` });
+        kiemTra.push({ ten: 'Liền mạch dòng thời gian', ok: false, chiTiet: `File không nối với dữ liệu hệ thống: đầu kỳ ${header.soDuDauKy.toLocaleString('vi-VN')} (hệ thống ${heThongDau.toLocaleString('vi-VN')}) · cuối kỳ ${(header.soDuDauKy + khuongNoFile).toLocaleString('vi-VN')} (hệ thống ${(heThongDau + psTrongVungDB).toLocaleString('vi-VN')}). Có bút toán điều chỉnh lùi quá khứ? Chạy lại file phủ từ thời điểm điều chỉnh.` });
         return NextResponse.json({ blocked: true, preview: true, soDong: rows.length, tuNgay: minNgay, denNgay: maxNgay, kiemTra, canhBao });
       }
       if (lechTruoc) {
@@ -196,8 +202,8 @@ export async function POST(req: NextRequest) {
     if (rpcErr) {
       const missing = rpcErr.message?.includes('does not exist') || String(rpcErr.code) === 'PGRST202' || String(rpcErr.code) === '42883';
       if (!missing) return NextResponse.json({ error: rpcErr.message }, { status: 500 });
-      // Fallback khi migration 0070 chưa chạy — vẫn xóa trước chèn sau (sẽ hết sau khi chạy migration)
-      await db.from('receivable_rows').delete().gte('ngay', minNgay).lte('ngay', maxNgay);
+      const { error: delErr } = await db.from('receivable_rows').delete().gte('ngay', minNgay).lte('ngay', maxNgay);
+      if (delErr) return NextResponse.json({ error: 'Lỗi xóa vùng cũ: ' + delErr.message }, { status: 500 });
       const CHUNK = 2000;
       for (let i = 0; i < insertRows.length; i += CHUNK) {
         const { error } = await db.from('receivable_rows').insert(insertRows.slice(i, i + CHUNK));
@@ -205,11 +211,20 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Ghi số dư gốc nếu file kèm DataKH có cột dư nợ đầu kỳ
+    // Ghi số dư gốc nếu file kèm DataKH có cột dư nợ đầu kỳ (áp dụng mergeMap + gộp trùng nếu có)
     if (baseRows.length) {
       const { data: sBase } = await db.from('settings').select('value').eq('key', 'DEBT_BASE_DATE').maybeSingle();
       const baseDate = (sBase as any)?.value ?? '2026-01-01';
-      const upserts = baseRows.map((b) => ({ ma_kh: b.ma, ten_kh: b.ten, du_no: b.duNo, ngay_moc: baseDate, updated_at: new Date().toISOString() }));
+      const mergedBase = new Map<string, { ma_kh: string; ten_kh: string; du_no: number }>();
+      for (const b of baseRows) {
+        const maNorm = normMaKH(b.ma);
+        const targetMa = mergeMap.get(maNorm) ?? maNorm;
+        const prev = mergedBase.get(targetMa);
+        if (prev) prev.du_no += b.duNo;
+        else mergedBase.set(targetMa, { ma_kh: targetMa, ten_kh: b.ten, du_no: b.duNo });
+      }
+      const nowIso = new Date().toISOString();
+      const upserts = [...mergedBase.values()].map((b) => ({ ...b, ngay_moc: baseDate, updated_at: nowIso }));
       const CHUNK2 = 2000;
       for (let i = 0; i < upserts.length; i += CHUNK2) {
         const { error } = await db.from('customer_base_balance').upsert(upserts.slice(i, i + CHUNK2) as any, { onConflict: 'ma_kh' });
@@ -219,10 +234,8 @@ export async function POST(req: NextRequest) {
 
     // ===== Tạo khách mới cho mã lạ (theo lựa chọn Thêm/Gộp/Bỏ qua của ông chủ) =====
     let createdCustomers = 0;
-    let mergedCustomers = mergeMap.size;
-    const token = (req.headers.get('authorization') ?? '').replace(/^Bearer /i, '').trim();
-    let uid = '';
-    try { const auth = await db.auth.getUser(token || 'x'); uid = auth.data.user?.id ?? ''; } catch {}
+    const mergedCustomers = mergeMap.size;
+    const uid = auth.userId ?? '';
 
     const toCreate = khLa.filter((c) => !excludeMa.has(c.ma_kh) && !mergeMap.has(c.ma_kh));
     if (toCreate.length > 0 && uid) {

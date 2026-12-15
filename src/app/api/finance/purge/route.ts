@@ -1,27 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
-const URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-const SRV = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const ANON = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!;
-const db = () => createClient(URL, SRV, { auth: { autoRefreshToken: false, persistSession: false } });
-
-async function checkAdmin(req: NextRequest): Promise<{ ok: boolean; userId: string | null }> {
-  const token = (req.headers.get('authorization') ?? '').replace(/^Bearer /i, '').trim();
-  if (!token) return { ok: false, userId: null };
-  const anon = createClient(URL, ANON, { auth: { autoRefreshToken: false, persistSession: false } });
-  const { data: u } = await anon.auth.getUser(token);
-  if (!u.user) return { ok: false, userId: null };
-  const { data: prof } = await db().from('profiles').select('roles!inner(permissions)').eq('id', u.user.id).single();
-  const perms = ((prof as any)?.roles?.permissions ?? []) as string[];
-  return { ok: perms.includes('quan_ly_cai_dat'), userId: u.user.id };
-}
+import { requireActivePerm } from '@/lib/api-auth';
+import { createAdminClient } from '@/lib/supabase/admin';
 
 export async function POST(req: NextRequest) {
-  const chk = await checkAdmin(req);
-  if (!chk.ok) return NextResponse.json({ error: 'Không có quyền' }, { status: 403 });
+  const auth = await requireActivePerm(req, ['quan_ly_cai_dat']);
+  if (!auth.ok) return NextResponse.json({ error: auth.error || 'Không có quyền' }, { status: auth.status ?? 403 });
+  const chk = { ok: true, userId: auth.userId ?? null };
   const { confirm } = await req.json().catch(() => ({}));
   if (confirm !== 'XOA CHUNG TU CU') return NextResponse.json({ error: 'Gõ đúng "XOA CHUNG TU CU" để xác nhận' }, { status: 400 });
-  const d = db();
+  const d = createAdminClient();
   const { data: s } = await d.from('settings').select('value').eq('key', 'DEBT_BASE_DATE').maybeSingle();
   const baseDate = (s as any)?.value;
   if (!baseDate) return NextResponse.json({ error: 'Chưa có ngày làm gốc — dồn mốc trước' }, { status: 400 });

@@ -77,6 +77,7 @@ export function FinanceSettingsPanel() {
 
   async function doRebase() {
     if (!rebaseDate) return;
+    if (!confirm(`Dồn số dư gốc toàn công ty sang mốc ${rebaseDate}? Thao tác này sẽ cập nhật số dư đầu kỳ của tất cả khách hàng.`)) return;
     setBusy(true); setRebaseMsg('');
     try {
       const r = await fetch('/api/finance/rebase', { method: 'POST', headers: await authHeaders(), body: JSON.stringify({ ngayMoc: rebaseDate }) });
@@ -153,8 +154,9 @@ export function FinanceSettingsPanel() {
     setBusy(true);
     setMsg('');
     try {
+      const graceVal = Math.max(0, Math.round(Number(graceDays) || 90));
       const upserts = [
-        { key: 'DEBT_GRACE_DAYS', value: String(Number(graceDays) || 90) },
+        { key: 'DEBT_GRACE_DAYS', value: String(graceVal) },
         { key: 'RECEIVABLE_TK_MAP', value: JSON.stringify(tkMap.filter((t) => t.ma.trim())) },
       ];
       for (const u of upserts) {

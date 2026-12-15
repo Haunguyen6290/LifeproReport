@@ -1,28 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
-
-const URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-const SRV = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const ANON = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!;
-const admin = () => createClient(URL, SRV, { auth: { autoRefreshToken: false, persistSession: false } });
-
-async function checkPerm(req: NextRequest): Promise<boolean> {
-  const token = (req.headers.get('authorization') ?? '').replace(/^Bearer /i, '').trim();
-  if (!token) return false;
-  const anon = createClient(URL, ANON, { auth: { autoRefreshToken: false, persistSession: false } });
-  const { data: u } = await anon.auth.getUser(token);
-  if (!u.user) return false;
-  const { data: prof } = await admin().from('profiles').select('roles!inner(permissions)').eq('id', u.user.id).single();
-  const perms = ((prof as any)?.roles?.permissions ?? []) as string[];
-  return perms.includes('xem_tai_chinh') || perms.includes('quan_ly_cai_dat');
-}
+import { fetchAllPaged, requireActivePerm } from '@/lib/api-auth';
+import { createAdminClient } from '@/lib/supabase/admin';
 
 type Row = { ngay: string; so_ct: string; dien_giai: string; tk_doi_ung: string; so_no: number; so_co: number };
 type Item = { ngay: string; so_ct: string; dien_giai: string; tien: number };
 type VoucherItem = { ngay: string; so_ct: string; so_dong: number; tien: number };
 
 export async function GET(req: NextRequest) {
-  if (!(await checkPerm(req))) return NextResponse.json({ error: 'Không có quyền' }, { status: 403 });
+  const auth = await requireActivePerm(req, ['xem_tai_chinh', 'quan_ly_cai_dat']);
+  if (!auth.ok) return NextResponse.json({ error: auth.error || 'Không có quyền' }, { status: auth.status ?? 403 });
 
   const ma = req.nextUrl.searchParams.get('ma_kh') ?? '';
   const tu = req.nextUrl.searchParams.get('tu') ?? '';
@@ -31,21 +17,30 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Thiếu tham số hoặc định dạng sai' }, { status: 400 });
   }
 
-  const db = admin();
+  const db = createAdminClient();
 
-  // 1) Nợ gốc — cần trước để biết moc
-  const { data: cb } = await db.from('customer_base_balance').select('du_no,ngay_moc').eq('ma_kh', ma).single();
-  const dauKy = Number(cb?.du_no ?? 0);
-  const moc = cb?.ngay_moc ?? '2026-01-01';
-
-  // 2) Chạy song song: phát sinh trước kỳ + phát sinh trong kỳ (đỡ chờ tuần tự)
-  const [truocRes, rowsRes] = await Promise.all([
-    db.from('receivable_rows').select('so_no,so_co').eq('ma_kh', ma).gte('ngay', moc).lt('ngay', tu).limit(5000),
-    db.from('receivable_rows').select('ngay,so_ct,dien_giai,tk_doi_ung,so_no,so_co').eq('ma_kh', ma).gte('ngay', tu).lte('ngay', den).order('ngay').limit(1000),
+  // 1) Nợ gốc + DEBT_BASE_DATE (không hardcode '2026-01-01')
+  const [{ data: cb }, { data: baseSetting }] = await Promise.all([
+    db.from('customer_base_balance').select('du_no,ngay_moc').eq('ma_kh', ma).maybeSingle(),
+    db.from('settings').select('value').eq('key', 'DEBT_BASE_DATE').maybeSingle(),
   ]);
-  const phatSinhTruoc = (truocRes.data ?? []).reduce((s: number, r: any) => s + Number(r.so_no) - Number(r.so_co), 0);
+  const dauKy = Number(cb?.du_no ?? 0);
+  const moc = cb?.ngay_moc ?? (baseSetting as { value?: string } | null)?.value ?? '2026-01-01';
+
+  // 2) Phân trang đầy đủ tránh cắt cụt 1.000 dòng của PostgREST
+  const [truocRes, rowsRes] = await Promise.all([
+    fetchAllPaged<{ so_no: number; so_co: number }>((from, to) =>
+      db.from('receivable_rows').select('so_no,so_co').eq('ma_kh', ma).gte('ngay', moc).lt('ngay', tu).order('id').range(from, to),
+    ),
+    fetchAllPaged<any>((from, to) =>
+      db.from('receivable_rows').select('ngay,so_ct,dien_giai,tk_doi_ung,so_no,so_co').eq('ma_kh', ma).gte('ngay', tu).lte('ngay', den).order('ngay').order('id').range(from, to),
+    ),
+  ]);
+  if (truocRes.error) return NextResponse.json({ error: truocRes.error.message }, { status: 500 });
+  if (rowsRes.error) return NextResponse.json({ error: rowsRes.error.message }, { status: 500 });
+  const phatSinhTruoc = truocRes.data.reduce((s, r) => s + Number(r.so_no || 0) - Number(r.so_co || 0), 0);
   const dauKyBaoCao = dauKy + phatSinhTruoc;
-  const rows = rowsRes.data ?? [];
+  const rows = rowsRes.data;
 
   const all: Row[] = [];
   for (const r of rows as any[]) {

@@ -84,7 +84,9 @@ export function applyImportRules(
     if (!sdt) { out.errors.push({ MaKH: ma, ten, lyDo: 'Thiếu Số điện thoại' }); continue; }
     if (maSet.has(ma)) { out.dupes.push({ MaKH: ma, lyDo: 'Mã lặp trong file — chỉ lấy dòng đầu' }); continue; }
     const owner = String(it.KinhDoanh || '').trim().toLowerCase();
-    if (!knownUsers.has(owner)) {
+    const ownerFold = normText(it.KinhDoanh || '');
+    if (!knownUsers.has(owner) && !knownUsers.has(ownerFold)) {
+      maSet = new Set(maSet).add(ma);
       out.pending.push({ MaKH: ma, ten, sdt, kinhDoanh: it.KinhDoanh || '(trống)', data: it });
       continue;
     }

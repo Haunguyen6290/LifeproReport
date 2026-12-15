@@ -721,6 +721,7 @@ function Screen() {
   const canImport = can('quan_ly_cai_dat') || can('import_tai_chinh');
 
   useEffect(() => {
+    if (tab !== 'cong-no') return;
     (async () => {
       setLoading(true); setErr('');
       try {
@@ -735,7 +736,7 @@ function Screen() {
       } catch (e: any) { setErr(e?.message ?? 'Lỗi'); setDebt(null); }
       finally { setLoading(false); }
     })();
-  }, [thang, refreshKey]);
+  }, [tab, thang, refreshKey]);
 
   useEffect(() => {
     if (tab !== 'thu-tien') return;
@@ -776,7 +777,7 @@ function Screen() {
   }
 
   async function commitImport() {
-    if (!impFile) return;
+    if (!impFile || impBusy || !impPreview?.preview) return;
     setImpBusy(true); setImpMsg('');
     try {
       const { data } = await supabase.auth.getSession();
@@ -785,13 +786,16 @@ function Screen() {
       fd.append('exclude', JSON.stringify([...impExclude]));
       fd.append('merge', JSON.stringify(Object.fromEntries(impMerge)));
       const r = await fetch('/api/finance/import-131', { method: 'POST', headers: tok ? { Authorization: `Bearer ${tok}` } : {}, body: fd });
-      const j = await r.json();
+      const j = await r.json().catch(() => ({ error: `Lỗi server (${r.status})` }));
       setImpPreview(j);
-      if (j.error) { setImpMsg(j.error); return; }
-      setImpMsg(`Đã lưu ${j.soDong.toLocaleString('vi-VN')} dòng (${fmtDateVN(j.tuNgay)} → ${fmtDateVN(j.denNgay)}). Đang tải lại báo cáo…`);
-      if (!j.preview) { setImpExclude(new Set()); setImpMerge(new Map()); }
+      if (!r.ok || j.error || j.blocked) {
+        setImpMsg(j.error || 'Import bị chặn — xem chi tiết kiểm tra màu đỏ bên dưới.');
+        return;
+      }
+      setImpMsg(`✓ Đã lưu ${j.soDong.toLocaleString('vi-VN')} dòng (${fmtDateVN(j.tuNgay)} → ${fmtDateVN(j.denNgay)}). Đang tải lại báo cáo…`);
+      setImpExclude(new Set()); setImpMerge(new Map());
       setRefreshKey((k) => k + 1);
-    } catch (e: any) { setImpMsg(e?.message ?? 'Lỗi'); }
+    } catch (e: any) { setImpMsg(e?.message ?? 'Lỗi kết nối'); }
     finally { setImpBusy(false); }
   }
 
@@ -852,10 +856,16 @@ function Screen() {
               <p className="mb-3 text-xs text-slate-500">Chọn file Excel do MISA xuất (sheet TK131, hoặc bản có kèm DataKH để nạp số dư gốc). Lần sau chỉ cần sheet TK131.</p>
               <input type="file" accept=".xlsx,.xls" onChange={(e) => { setImpFile(e.target.files?.[0] ?? null); setImpPreview(null); setImpMsg(''); setImpExclude(new Set()); setImpMerge(new Map()); }} className="mb-3 w-full text-sm" />
               <div className="flex gap-2">
-                <button onClick={previewImport} disabled={impBusy || !impFile} className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-semibold hover:border-[#1e3a8a] disabled:opacity-60">{impBusy ? 'Đang xử lý…' : 'Kiểm tra trước'}</button>
-                <button onClick={commitImport} disabled={impBusy || !impPreview || impPreview.blocked || !!impPreview.error} className="rounded-lg bg-[#1e3a8a] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1e40af] disabled:opacity-60">Lưu vào hệ thống</button>
+                <button onClick={previewImport} disabled={impBusy || !impFile} className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-semibold hover:border-[#1e3a8a] disabled:opacity-50">{impBusy ? 'Đang xử lý…' : 'Kiểm tra trước'}</button>
+                <button onClick={commitImport} disabled={impBusy || !impPreview || !impPreview.preview || impPreview.blocked || !!impPreview.error} className={`rounded-lg px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed ${impPreview && !impPreview.preview && !impPreview.error ? 'bg-emerald-100 text-emerald-700' : 'bg-[#1e3a8a] text-white hover:bg-[#1e40af] disabled:opacity-50'}`}>
+                  {impBusy ? 'Đang lưu…' : impPreview && !impPreview.preview && !impPreview.error ? '✓ Đã lưu vào hệ thống' : 'Lưu vào hệ thống'}
+                </button>
               </div>
-              {impMsg && <p className="mt-2 text-sm text-red-600">{impMsg}</p>}
+              {impMsg && (
+                <div className={`mt-2 rounded-md border px-3 py-2 text-sm font-medium ${impMsg.startsWith('✓') ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-red-200 bg-red-50 text-red-700'}`}>
+                  {impMsg}
+                </div>
+              )}
               {impPreview && (
                 <div className="mt-3 space-y-2 text-sm">
                   <p>File: <b>{impFile?.name}</b> · {impPreview.soDong?.toLocaleString('vi-VN')} dòng ({fmtDateVN(impPreview.tuNgay)} → {fmtDateVN(impPreview.denNgay)})</p>

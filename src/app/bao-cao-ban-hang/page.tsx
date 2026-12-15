@@ -565,10 +565,15 @@ function DashboardInner() {
     if (!result) return null;
     const byMonth = result.byMonth;
     if (byMonth.length === 0) return null;
-    const labels = byMonth.map((b) => b.m.replace('2026-', 'T').replace('2025-', 'T'));
+    const yearsSet = new Set(byMonth.map((b) => b.m.slice(0, 4)));
+    const labels = byMonth.map((b) => {
+      const [yy, mm] = b.m.split('-');
+      return yearsSet.size > 1 ? `T${mm}/${yy.slice(2)}` : `T${mm}`;
+    });
     const vals = byMonth.map((b) => b.dt);
     const hds = byMonth.map((b) => b.hd);
-    const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.filter((v) => v > 0).length : 0;
+    const posCount = vals.filter((v) => v > 0).length;
+    const avg = posCount > 0 ? vals.reduce((a, b) => a + b, 0) / posCount : 0;
     return {
       tooltip: { trigger: 'axis' as const, formatter: (p: any) => `${p[0].name}<br/>Doanh thu: ${fmtFull(p[0].value)}<br/>Số HĐ: ${p[1]?.value ?? 0}` },
       legend: { data: ['Doanh thu', 'Số HĐ'], bottom: 0, textStyle: { fontSize: 11 } },

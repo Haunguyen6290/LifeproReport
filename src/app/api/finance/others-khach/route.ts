@@ -1,20 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { requireActivePerm } from '@/lib/api-auth';
+import { createAdminClient } from '@/lib/supabase/admin';
 
-const URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-const SRV = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const ANON = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!;
-const admin = () => createClient(URL, SRV, { auth: { autoRefreshToken: false, persistSession: false } });
-async function checkPerm(req: NextRequest): Promise<boolean> {
-  const token = (req.headers.get('authorization') ?? '').replace(/^Bearer /i, '').trim();
-  if (!token) return false;
-  const anon = createClient(URL, ANON, { auth: { autoRefreshToken: false, persistSession: false } });
-  const { data: u } = await anon.auth.getUser(token);
-  if (!u.user) return false;
-  const { data: prof } = await admin().from('profiles').select('roles!inner(permissions)').eq('id', u.user.id).single();
-  const perms = ((prof as any)?.roles?.permissions ?? []) as string[];
-  return perms.includes('xem_tai_chinh') || perms.includes('quan_ly_cai_dat');
-}
+const admin = () => createAdminClient();
 
 const norm = (t: unknown) => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
@@ -42,7 +30,8 @@ async function fetchAll(db: any, table: string, cols: string, orderCol: string) 
 // ghép khác nhau nên phải truyền ytd để ghép đúng). ytd=true: 01/01→hết tháng,
 // ngược lại chỉ đúng tháng p_thang.
 export async function GET(req: NextRequest) {
-  if (!(await checkPerm(req))) return NextResponse.json({ error: 'Không có quyền' }, { status: 403 });
+  const auth = await requireActivePerm(req, ['xem_tai_chinh', 'quan_ly_cai_dat']);
+  if (!auth.ok) return NextResponse.json({ error: auth.error || 'Không có quyền' }, { status: auth.status ?? 403 });
   const thang = req.nextUrl.searchParams.get('thang') ?? '';
   const ytd = req.nextUrl.searchParams.get('ytd') === '1';
   if (!/^\d{4}-\d{2}$/.test(thang)) return NextResponse.json({ error: 'Thiếu tháng (YYYY-MM)' }, { status: 400 });
@@ -87,7 +76,11 @@ export async function GET(req: NextRequest) {
   };
 
   // 2) Phân loại TK đối ứng: tiền tố dài nhất thắng (như fn_tk_nhom)
-  const map = JSON.parse((mapRow as any)?.value ?? '[]') as { ma: string; nhom: string }[];
+  let map: { ma: string; nhom: string }[] = [];
+  try {
+    const parsed = JSON.parse((mapRow as any)?.value ?? '[]');
+    if (Array.isArray(parsed)) map = parsed;
+  } catch { map = []; }
   const nhom = (tk: string) => {
     let best = '';
     for (const e of map) if (tk.startsWith(e.ma) && e.ma.length > best.length) best = e.ma;
@@ -105,7 +98,7 @@ export async function GET(req: NextRequest) {
     const { data, error } = await db.from('receivable_rows')
       .select('ma_kh, ten_kh, tk_doi_ung, so_no, so_co')
       .gte('ngay', tu).lt('ngay', den)
-      .order('ma_kh').range(from, from + PAGE - 1);
+      .order('ma_kh').order('id').range(from, from + PAGE - 1);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     if (!data || data.length === 0) break;
     for (const r of (data ?? []) as any[]) {

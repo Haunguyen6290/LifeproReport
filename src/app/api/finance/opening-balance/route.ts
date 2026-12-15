@@ -1,24 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
 import * as XLSX from 'xlsx';
 import { parseOpeningSheet, ngayTruocMoc } from '@/lib/opening-balance';
 import { customerPatch, makeUserFinder } from '@/lib/customer-patch';
+import { requireActivePerm } from '@/lib/api-auth';
+import { createAdminClient } from '@/lib/supabase/admin';
 
-const URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-const SRV = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const ANON = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!;
-const admin = () => createClient(URL, SRV, { auth: { autoRefreshToken: false, persistSession: false } });
-
-async function currentAdmin(req: NextRequest): Promise<string | null> {
-  const token = (req.headers.get('authorization') ?? '').replace(/^Bearer /i, '').trim();
-  if (!token) return null;
-  const anon = createClient(URL, ANON, { auth: { autoRefreshToken: false, persistSession: false } });
-  const { data: u } = await anon.auth.getUser(token);
-  if (!u.user) return null;
-  const { data: prof } = await admin().from('profiles').select('roles!inner(permissions)').eq('id', u.user.id).single();
-  const perms = ((prof as any)?.roles?.permissions ?? []) as string[];
-  return perms.includes('quan_ly_cai_dat') ? u.user.id : null;
-}
+const admin = () => createAdminClient();
 
 async function fetchAll(table: string, cols: string): Promise<any[]> {
   const out: any[] = [];
@@ -35,14 +22,16 @@ async function fetchAll(table: string, cols: string): Promise<any[]> {
  * Ghi đè TOÀN BỘ số dư đầu kỳ bằng file, đặt ngày mốc, và thêm/cập nhật danh sách khách hàng.
  */
 export async function POST(req: NextRequest) {
-  const uid = await currentAdmin(req);
-  if (!uid) return NextResponse.json({ error: 'Không có quyền (cần Quản lý cài đặt)' }, { status: 403 });
+  const auth = await requireActivePerm(req, ['quan_ly_cai_dat']);
+  if (!auth.ok || !auth.userId) return NextResponse.json({ error: auth.error || 'Không có quyền (cần Quản lý cài đặt)' }, { status: auth.status ?? 403 });
+  const uid = auth.userId;
   try {
     const form = await req.formData();
     const file = form.get('file') as File | null;
     const ngayMoc = String(form.get('ngayMoc') ?? '').trim();
     const mode = String(form.get('mode') ?? 'preview');
     if (!file) return NextResponse.json({ error: 'Chưa chọn file' }, { status: 400 });
+    if (file.size > 20 * 1024 * 1024) return NextResponse.json({ error: 'File quá lớn (>20MB)' }, { status: 400 });
     if (!/^\d{4}-\d{2}-\d{2}$/.test(ngayMoc)) return NextResponse.json({ error: 'Chưa chọn ngày mốc' }, { status: 400 });
 
     const wb = XLSX.read(Buffer.from(await file.arrayBuffer()), { type: 'buffer', cellDates: true });
@@ -131,7 +120,8 @@ export async function POST(req: NextRequest) {
         const { error } = await db.from('customer_base_balance').insert(chunk);
         if (error) return NextResponse.json({ error: 'Lỗi ghi số dư: ' + error.message + ' — số dư cũ đã xóa, cần import lại file.' }, { status: 500 });
       }
-      await db.from('settings').upsert({ key: 'DEBT_BASE_DATE', value: ngayMoc, updated_by: uid }, { onConflict: 'key' });
+      const { error: setErr } = await db.from('settings').upsert({ key: 'DEBT_BASE_DATE', value: ngayMoc, updated_by: uid }, { onConflict: 'key' });
+      if (setErr) return NextResponse.json({ error: 'Lỗi cập nhật DEBT_BASE_DATE: ' + setErr.message }, { status: 500 });
     }
 
     try {

@@ -8,10 +8,15 @@ const DAY_MS = 86400 * 1000;
 export function parseNgay(v: unknown): string | null {
   if (v == null || v === '') return null;
   if (typeof v === 'number' && v > 20000) {
-    const d = new Date(Math.round((v - EXCEL_EPOCH) * DAY_MS));
+    const d = new Date((Math.floor(v) - EXCEL_EPOCH) * DAY_MS);
     return d.toISOString().slice(0, 10);
   }
-  if (v instanceof Date && !isNaN(v.getTime())) return v.toISOString().slice(0, 10);
+  if (v instanceof Date && !isNaN(v.getTime())) {
+    const y = v.getFullYear();
+    const m = String(v.getMonth() + 1).padStart(2, '0');
+    const day = String(v.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
   const s = String(v).trim();
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
   const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);

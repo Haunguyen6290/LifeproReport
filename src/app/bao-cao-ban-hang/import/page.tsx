@@ -1,6 +1,6 @@
 'use client';
 import { useState, useRef } from 'react';
-import { RequireAuth } from '@/components/RequireAuth';
+import { RequireAuth, useAuth } from '@/components/RequireAuth';
 import { AppSidebar } from '@/components/AppSidebar';
 import { supabase } from '@/lib/supabase/client';
 
@@ -21,9 +21,12 @@ type Done = {
   monthRanges?: Record<string, { min: string; max: string }>;
   newCustomers: { ma_kh: string; ten_kh: string }[];
   createdCustomers: number;
+  mergedCustomers?: number;
 };
 
 function Inner() {
+  const { can } = useAuth();
+  const canImport = can('import_tai_chinh') || can('quan_ly_cai_dat') || can('import_khach');
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -89,6 +92,18 @@ function Inner() {
 
   const card = 'rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.06)] sm:p-5';
 
+  if (!canImport) {
+    return (
+      <AppSidebar>
+        <main className="w-full px-4 py-6 sm:px-6">
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            Bạn không có quyền import sổ bán hàng.
+          </div>
+        </main>
+      </AppSidebar>
+    );
+  }
+
   return (
     <AppSidebar>
       <main className="w-full px-4 py-6 sm:px-6">
@@ -97,10 +112,15 @@ function Inner() {
 
         <div className={card}>
           <div className="flex flex-wrap items-center gap-3">
-            <button type="button" onClick={() => inputRef.current?.click()} className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold hover:border-[#1e3a8a]">Chọn file</button>
-            <input ref={inputRef} type="file" accept=".xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={(e) => { const f = e.target.files?.[0] ?? null; setFile(f); reset(); }} />
+            <button type="button" disabled={busy || confirming} onClick={() => inputRef.current?.click()} className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold hover:border-[#1e3a8a] disabled:opacity-50">Chọn file</button>
+            <input ref={inputRef} type="file" accept=".xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={(e) => {
+              const f = e.target.files?.[0] ?? null;
+              e.target.value = '';
+              if (f && f.size > 5 * 1024 * 1024) { setFile(null); reset(); setErr('File quá lớn (tối đa 5MB).'); return; }
+              setFile(f); reset();
+            }} />
             <span className="text-sm text-slate-700">{file ? `${file.name} (${(file.size / 1024).toFixed(0)} KB)` : 'Chưa chọn file'}</span>
-            <button onClick={doPreview} disabled={busy || !file} className="ml-auto rounded-lg bg-[#0f2a4a] px-6 py-2 text-sm font-semibold text-white hover:bg-[#1e40af] disabled:opacity-60">{busy ? 'Đang đọc…' : 'Kiểm tra'}</button>
+            <button onClick={doPreview} disabled={busy || confirming || !file} className="ml-auto rounded-lg bg-[#0f2a4a] px-6 py-2 text-sm font-semibold text-white hover:bg-[#1e40af] disabled:opacity-50">{busy ? 'Đang đọc…' : 'Kiểm tra'}</button>
           </div>
           {err && <p className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{err}</p>}
 
@@ -113,7 +133,9 @@ function Inner() {
                 <p className="text-slate-800"><span className="font-semibold">{preview.skipped}</span> dòng sẽ bỏ qua</p>
               </div>
               {preview.months.length > 0 && (
-                <p className="mt-2 text-xs text-slate-700">Khoảng ngày sẽ ghi đè: {preview.months.map((m) => { const r = preview.monthRanges?.[m]; return r ? `${m} (${r.min} → ${r.max})` : m; }).join(', ')}</p>
+                <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
+                  ⚠ Dữ liệu cũ trong khoảng ngày sau sẽ bị xóa và ghi đè: <b>{preview.months.map((m) => { const r = preview.monthRanges?.[m]; return r ? `${m} (${r.min} → ${r.max})` : m; }).join(', ')}</b>
+                </div>
               )}
               {Object.keys(preview.byMonth ?? {}).length > 0 && (
                 <div className="mt-2 flex flex-wrap gap-2">
@@ -181,7 +203,10 @@ function Inner() {
               <p className="text-sm font-semibold text-emerald-800">Import xong: {done.imported} dòng đã lưu, {done.skipped} dòng bỏ qua</p>
               {done.months.length > 0 && <p className="mt-1 text-xs text-emerald-700">Khoảng ngày đã ghi đè: {done.months.map((m) => { const r = done.monthRanges?.[m]; return r ? `${m} (${r.min} → ${r.max})` : m; }).join(', ')} — phần còn lại trong tháng được giữ nguyên.</p>}
               {done.createdCustomers != null && done.createdCustomers > 0 && (
-                <p className="mt-2 text-xs text-emerald-700">Đã tự tạo {done.createdCustomers} khách mới vào danh sách — ông vào <a href="/khach-hang" className="font-semibold underline">Khách hàng</a> để sửa bổ sung.</p>
+                <p className="mt-2 text-xs text-emerald-700">Đã tự tạo {done.createdCustomers} khách mới vào danh sách — vào <a href="/khach-hang" className="font-semibold underline">Khách hàng</a> để sửa bổ sung.</p>
+              )}
+              {done.mergedCustomers != null && done.mergedCustomers > 0 && (
+                <p className="mt-1 text-xs text-emerald-700">Đã gộp {done.mergedCustomers} dòng doanh số vào mã KH đã có.</p>
               )}
               <a href="/bao-cao-ban-hang" className="mt-3 inline-block rounded-lg bg-[#0f2a4a] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1e40af]">Xem Dashboard →</a>
             </div>

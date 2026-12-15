@@ -1,26 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
 import * as XLSX from 'xlsx';
 import { isAllowedNameWithMap, mapSalesName, parseNumber, parseSalesSheet, saleMonthFromDate } from '@/lib/sales';
 import { normMaKH } from '@/lib/makh';
+import { fetchAllPaged, requireActivePerm } from '@/lib/api-auth';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { parseNgay } from '@/lib/finance';
 
 // Cho phép tiến trình kéo dài tới 60s (import + ghi nhiều tháng + tạo khách mới)
 export const maxDuration = 60;
-
-const URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-const SRV = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const ANON = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!;
-const admin = () => createClient(URL, SRV, { auth: { autoRefreshToken: false, persistSession: false } });
-async function checkImportPerm(req: NextRequest): Promise<boolean> {
-  const token = (req.headers.get('authorization') ?? '').replace(/^Bearer /i, '').trim();
-  if (!token) return false;
-  const anon = createClient(URL, ANON, { auth: { autoRefreshToken: false, persistSession: false } });
-  const { data: u } = await anon.auth.getUser(token);
-  if (!u.user) return false;
-  const { data: prof } = await admin().from('profiles').select('roles!inner(permissions)').eq('id', u.user.id).single();
-  const perms = ((prof as any)?.roles?.permissions ?? []) as string[];
-  return perms.includes('import_tai_chinh') || perms.includes('quan_ly_cai_dat') || perms.includes('import_khach');
-}
 
 function parseSettings(settings: { key: string; value: string }[]) {
   const map: Record<string, string> = {};
@@ -66,15 +53,9 @@ function prepareInsert(header: { col: Record<string, number>; dataStart: number 
     const soCt = get('so_ct');
     const ngayRaw = get('ngay');
     if (!soCt && !ngayRaw) { skipped++; continue; }
-    let ngayStr = ngayRaw;
     const ngayCell = r[col['ngay']];
-    if (typeof ngayCell === 'number' && ngayCell > 30000) {
-      const d = new Date(Math.round((ngayCell - 25569) * 86400 * 1000));
-      ngayStr = d.toISOString().slice(0, 10);
-    }
-    const d = new Date(ngayStr);
-    if (isNaN(d.getTime())) { skipped++; continue; }
-    const ngay = d.toISOString().slice(0, 10);
+    const ngay = parseNgay(ngayCell);
+    if (!ngay) { skipped++; continue; }
 
     const rawKd = col['kinh_doanh'] != null ? String(r[col['kinh_doanh']] ?? '').trim() : '';
     if (!isAllowedNameWithMap(rawKd, allowed, nameMap)) { skipped++; continue; }
@@ -112,7 +93,8 @@ function prepareInsert(header: { col: Record<string, number>; dataStart: number 
 }
 
 export async function POST(req: NextRequest) {
-  if (!(await checkImportPerm(req))) return NextResponse.json({ error: 'Không có quyền' }, { status: 403 });
+  const auth = await requireActivePerm(req, ['import_tai_chinh', 'quan_ly_cai_dat', 'import_khach']);
+  if (!auth.ok) return NextResponse.json({ error: auth.error || 'Không có quyền' }, { status: auth.status ?? 403 });
   try {
     const form = await req.formData();
     const mode = String(form.get('mode') ?? 'preview'); // 'preview' | 'commit'
@@ -123,7 +105,7 @@ export async function POST(req: NextRequest) {
     let parsed;
     try { parsed = await parseFile(file); } catch (e: any) { return NextResponse.json({ error: e?.message ?? 'Không đọc được file' }, { status: 400 }); }
 
-    const admin = createClient(URL, SRV, { auth: { autoRefreshToken: false, persistSession: false } });
+    const admin = createAdminClient();
     const { data: settingsRows } = await admin.from('settings').select('key, value').in('key', ['SALES_ALLOWED_NAMES', 'SALES_NAME_MAP']);
     const { allowed, nameMap } = parseSettings((settingsRows ?? []) as any);
     if (allowed.length === 0) return NextResponse.json({ error: 'Chưa cấu hình danh sách nhân viên được tính (SALES_ALLOWED_NAMES)' }, { status: 400 });
@@ -134,16 +116,19 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ preview: true, imported: 0, skipped, months: [], newCustomers: [], message: 'Không có dòng nào hợp lệ (đã lọc theo danh sách nhân viên)' });
     }
 
-    // Compute new customers + duplicate-by-name warning (needed in both preview and commit)
-    let newCustomers: NewCust[] = [];
-    let toCreateCustomersAll: NewCust[] = [];
+    // Compute new customers + duplicate-by-name warning (phân trang đầy đủ, tránh cắt 1.000 dòng)
+    const newCustomers: NewCust[] = [];
+    const toCreateCustomersAll: NewCust[] = [];
     try {
-      const { data: existing } = await admin.from('customers').select('ma_kh, ten_kh').limit(10000);
-      const existingSet = new Set((existing ?? []).map((r: any) => String(r.ma_kh ?? '').trim()));
+      const custRes = await fetchAllPaged<{ ma_kh: string; ten_kh: string }>((from, to) =>
+        admin.from('customers').select('ma_kh, ten_kh').order('ma_kh').range(from, to),
+      );
+      const existing = custRes.data;
+      const existingSet = new Set(existing.map((r) => normMaKH(r.ma_kh)));
       const existingByName = new Map<string, string>(); // norm ten_kh -> ma_kh
-      for (const r of (existing ?? []) as { ma_kh: string; ten_kh: string }[]) {
+      for (const r of existing) {
         const nn = normName(String(r.ten_kh ?? ''));
-        if (nn && !existingByName.has(nn)) existingByName.set(nn, r.ma_kh);
+        if (nn && !existingByName.has(nn)) existingByName.set(nn, normMaKH(r.ma_kh));
       }
       // Count normalized names among new customers (in-file duplicates)
       const nameCount = new Map<string, number>();
@@ -187,39 +172,51 @@ export async function POST(req: NextRequest) {
     // ===== COMMIT =====
     // Đọc lựa chọn của ông từ UI TRƯỚC: exclude (bỏ qua khách trùng) + merge (gộp mã lạ -> mã cũ)
     let excludeMa = new Set<string>();
-    try { const arr = JSON.parse(String(form.get('exclude') ?? '[]')); if (Array.isArray(arr)) excludeMa = new Set(arr.map((v: unknown) => String(v))); } catch {}
+    try { const arr = JSON.parse(String(form.get('exclude') ?? '[]')); if (Array.isArray(arr)) excludeMa = new Set(arr.map((v: unknown) => normMaKH(v))); } catch {}
     let mergeMap = new Map<string, string>();
-    try { const obj = JSON.parse(String(form.get('merge') ?? '{}')); if (obj && typeof obj === 'object' && !Array.isArray(obj)) mergeMap = new Map(Object.entries(obj).map(([k, v]) => [String(k), String(v)])); } catch {}
+    try { const obj = JSON.parse(String(form.get('merge') ?? '{}')); if (obj && typeof obj === 'object' && !Array.isArray(obj)) mergeMap = new Map(Object.entries(obj).map(([k, v]) => [normMaKH(k), normMaKH(v)] as [string, string]).filter(([k, v]) => k && v)); } catch {}
 
     // Áp gộp mã KH vào dữ liệu TRƯỚC khi ghi (để sales_rows lưu đúng mã đã gộp)
     let mergedCustomers = 0;
     if (mergeMap.size > 0) {
       for (const rec of toInsert) {
-        const mk = String((rec as any).ma_kh ?? '');
+        const mk = normMaKH((rec as any).ma_kh);
         if (mergeMap.has(mk)) { (rec as any).ma_kh = mergeMap.get(mk)!; mergedCustomers++; }
       }
     }
 
-    // Chỉ xóa dữ liệu đúng khoảng ngày có trong file cho từng tháng — nhờ vậy 1 tháng tách 2 file không xóa mất dữ liệu của file kia.
-    for (const m of months) {
+    // Ưu tiên RPC nguyên tử (xóa khoảng ngày + chèn sales_rows trong 1 transaction)
+    const rangesPayload = months.map((m) => {
       const mi = monthInfo.get(m)!;
-      const { error } = await admin.from('sales_rows').delete().eq('sale_month', m).gte('ngay', mi.min).lte('ngay', mi.max);
-      if (error) {
-        if (String(error.message).includes('not find') || String(error.code) === 'PGRST205') {
-          return NextResponse.json({ error: 'Bảng sales_rows chưa tồn tại — vui lòng chạy migration 0019_sales_rows.sql trong Supabase SQL Editor.' }, { status: 500 });
+      return { sale_month: m, min_ngay: mi.min, max_ngay: mi.max };
+    });
+    const { error: rpcErr } = await (admin as any).rpc('replace_sales_ranges_atomic', {
+      p_ranges: rangesPayload,
+      p_rows: toInsert,
+    });
+    if (rpcErr) {
+      const missing = rpcErr.message?.includes('does not exist') || String(rpcErr.code) === 'PGRST202' || String(rpcErr.code) === '42883';
+      if (!missing) {
+        return NextResponse.json({ error: 'Lỗi ghi DB (atomic): ' + rpcErr.message }, { status: 500 });
+      }
+      // Fallback khi RPC chưa tồn tại — TUYỆT ĐỐI không nuốt lỗi delete
+      for (const m of months) {
+        const mi = monthInfo.get(m)!;
+        const { error } = await admin.from('sales_rows').delete().eq('sale_month', m).gte('ngay', mi.min).lte('ngay', mi.max);
+        if (error) {
+          if (String(error.message).includes('not find') || String(error.code) === 'PGRST205') {
+            return NextResponse.json({ error: 'Bảng sales_rows chưa tồn tại — vui lòng chạy migration 0019_sales_rows.sql trong Supabase SQL Editor.' }, { status: 500 });
+          }
+          return NextResponse.json({ error: 'Lỗi xóa dữ liệu cũ trước khi ghi đè: ' + error.message }, { status: 500 });
         }
       }
-    }
-
-    const chunk = 500;
-    for (let i = 0; i < toInsert.length; i += chunk) {
-      const part = toInsert.slice(i, i + chunk);
-      const { error } = await admin.from('sales_rows').insert(part as any);
-      if (error) {
-        if (String(error.message).includes('not find') || String(error.code) === 'PGRST205') {
-          return NextResponse.json({ error: 'Bảng sales_rows chưa tồn tại — vui lòng chạy migration 0019_sales_rows.sql trong Supabase SQL Editor.' }, { status: 500 });
+      const chunk = 500;
+      for (let i = 0; i < toInsert.length; i += chunk) {
+        const part = toInsert.slice(i, i + chunk);
+        const { error } = await admin.from('sales_rows').insert(part as any);
+        if (error) {
+          return NextResponse.json({ error: 'Lỗi ghi DB: ' + error.message }, { status: 500 });
         }
-        return NextResponse.json({ error: 'Lỗi ghi DB: ' + error.message }, { status: 500 });
       }
     }
 

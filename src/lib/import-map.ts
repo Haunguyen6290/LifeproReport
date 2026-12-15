@@ -35,7 +35,9 @@ export function mapTable(table: unknown[][]): Record<string, string>[] {
       const f = fields[j];
       if (!f) continue;
       let v = row[j];
-      if (v instanceof Date) v = v.toISOString().slice(0, 10);
+      if (v instanceof Date && !isNaN(v.getTime())) {
+        v = `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`;
+      }
       const s = String(v ?? '').trim();
       if (s) empty = false;
       o[f] = f === 'SDT' ? fmtPhone(s) : s;

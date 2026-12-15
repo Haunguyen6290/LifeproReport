@@ -60,14 +60,19 @@ export function KeHoachPanel({ thang, onThangChange, embed = 'page', onSaved }: 
     for (const p of hopLe) { if (seen.has(p.ten)) trung.push(p.ten); seen.add(p.ten); }
     if (trung.length) { setMsg(`Trùng kinh doanh: ${[...new Set(trung)].join(', ')} — mỗi tháng chỉ 1 dòng/người.`); return; }
     setBusy(true); setMsg('');
-    const khacThang = all.filter((p) => p.thang !== thangHien);
-    const toStore: PlanRow[] = [...khacThang, ...hopLe].map(({ id, ...r }) => ({ ...r, kh_doanh_so: Number(r.kh_doanh_so) || 0, kh_thu_tien: Number(r.kh_thu_tien) || 0 }));
-    const { error } = await supabase.from('settings').upsert({ key: 'FINANCE_PLAN', value: JSON.stringify(toStore), updated_by: userId }, { onConflict: 'key' });
-    setBusy(false);
-    if (error) { setMsg('Lỗi: ' + error.message); return; }
-    setMsg(`Đã lưu kế hoạch ${thangHien}.`);
-    onSaved?.();
-    setTimeout(() => setMsg(''), 3500);
+    try {
+      const khacThang = all.filter((p) => p.thang !== thangHien);
+      const toStore: PlanRow[] = [...khacThang, ...hopLe].map(({ id, ...r }) => ({ ...r, kh_doanh_so: Number(r.kh_doanh_so) || 0, kh_thu_tien: Number(r.kh_thu_tien) || 0 }));
+      const { error } = await supabase.from('settings').upsert({ key: 'FINANCE_PLAN', value: JSON.stringify(toStore), updated_by: userId }, { onConflict: 'key' });
+      if (error) { setMsg('Lỗi: ' + error.message); return; }
+      setMsg(`Đã lưu kế hoạch ${thangHien}.`);
+      onSaved?.();
+      setTimeout(() => setMsg(''), 3500);
+    } catch (e: unknown) {
+      setMsg('Lỗi: ' + (e instanceof Error ? e.message : 'Không lưu được'));
+    } finally {
+      setBusy(false);
+    }
   }
 
   if (loading) return <div className="py-6 text-center text-sm text-slate-500">Đang tải kế hoạch…</div>;
