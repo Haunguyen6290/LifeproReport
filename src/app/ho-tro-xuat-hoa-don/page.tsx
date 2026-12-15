@@ -14,15 +14,18 @@ type DmThue = { ma_thue: string; ten_thue: string; cap1: string; cap2: string; g
 type DmThuc = { ma_thuc: string; ten_thuc: string; cap1: string; cap2: string };
 type SoTonRow = { ma_thue: string; ten_thue: string; cap1: string; cap2: string; ton_thue1: number; ton_thuc1: number; ton_thue2: number | string; ton_thuc2: number | string; thua: number };
 
-function useToday() { return new Date().toISOString().slice(0, 10); }
+function todayVN() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
+}
 
 const fmtD = (d: string) => (d ? d.split('-').reverse().join('/') : '');
 
 function Screen() {
   const { can } = useAuth();
-  const today = useToday();
+  const today = todayVN();
   const [tab, setTab] = useState<'dm' | 'ton' | 'goiy' | 'ls' | 'amis'>('goiy');
   const [ngay, setNgay] = useState(today);
+  const [tonNgay, setTonNgay] = useState(today);
 
   // DM
   const [dmThue, setDmThue] = useState<DmThue[]>([]);
@@ -55,7 +58,16 @@ function Screen() {
     { ma: '', ten: '', sl: '', giaChua: '', vat: 10, giaDa: '', lk: { ma: false, sl: false, gia: false } },
   ]);
   const [goiyMsg, setGoiyMsg] = useState('');
+  const [goiyErr, setGoiyErr] = useState('');
+  const [savingInv, setSavingInv] = useState(false);
+  const [savedInv, setSavedInv] = useState(false);
   const [goiySeed, setGoiySeed] = useState(0);
+
+  function updateInv(updater: InvRow[] | ((prev: InvRow[]) => InvRow[])) {
+    setInv(updater);
+    setSavedInv(false);
+    setGoiyErr('');
+  }
   const [maQuery, setMaQuery] = useState<Record<number, string>>({});
   const [maOpen, setMaOpen] = useState<number | null>(null);
   const [khachQuery, setKhachQuery] = useState('');
@@ -111,17 +123,19 @@ function Screen() {
       let rows = (j.rows ?? []) as any[];
       try {
         const tj = await t.json().catch(() => ({}));
-        const byCap = (tj as any)?.byCap ?? {};
+        const byCap: Record<string, number> = (tj as any)?.byCap ?? {};
+        const byCap2: Record<string, number> = (tj as any)?.byCap2 ?? {};
         const byMa: Record<string, number> = (tj as any)?.byMa ?? {};
-        if (Object.keys(byCap).length || Object.keys(byMa).length) {
+        if (Object.keys(byCap).length || Object.keys(byCap2).length || Object.keys(byMa).length) {
           rows = rows.map((row: any) => {
-            const cap = row.cap1;
-            const truCap = Number(byCap[cap] ?? 0);
-            const truMa = Number(byMa[row.ma_thue] ?? 0);
-            const tru = truMa || truCap ? (truMa || truCap) : 0;
-            const newTon = Math.max(0, Number(row.ton_thue1 ?? 0) - tru);
-            const newThua = Math.max(0, Number(row.thua ?? 0) - tru);
-            return { ...row, ton_thue1: newTon, thua: newThua };
+            const cap1U = String(row.cap1 ?? '').trim().toUpperCase();
+            const cap2U = String(row.cap2 ?? '').trim().toUpperCase();
+            const tru1 = cap1U ? Number(byCap[cap1U] ?? 0) : Number(byMa[row.ma_thue] ?? 0);
+            const tru2 = cap2U ? Number(byCap2[cap2U] ?? 0) : 0;
+            const newTon1 = Math.max(0, Number(row.ton_thue1 ?? 0) - tru1);
+            const newThua = newTon1 - Number(row.ton_thuc1 ?? 0);
+            const newTon2 = row.ton_thue2 !== '—' && row.ton_thue2 != null ? Math.max(0, Number(row.ton_thue2) - tru2) : row.ton_thue2;
+            return { ...row, ton_thue1: newTon1, ton_thue2: newTon2, thua: newThua };
           });
         }
       } catch {}
@@ -136,10 +150,15 @@ function Screen() {
         const nearest = String(jn?.ngay ?? '');
         if (nearest && nearest !== ngay) {
           const fb = await fetchTon(nearest);
-          if (fb.rows.some((r: any) => Number(r.ton_thue1 ?? 0) > 0)) { if ((fb as any).thucPerMa) setThucPerMa((fb as any).thucPerMa); setSoTon(fb.rows); return; }
+          if (fb.rows.some((r: any) => Number(r.ton_thue1 ?? 0) > 0)) {
+            setTonNgay(nearest);
+            setSoTon(fb.rows);
+            return;
+          }
         }
       } catch {}
     }
+    setTonNgay(ngay);
     setSoTon(rows);
   }
   async function loadKhachList() {
@@ -264,7 +283,7 @@ function Screen() {
     const d = dmThue.find((x) => x.ma_thue === ma);
     if (!d) return { t1: '—', r1: '—', t2: '—', r2: '—' };
     const st = soTon.find((s) => String(s.cap1||'').toUpperCase() === String(d.cap1||'').toUpperCase());
-    if (!st) return { t1: fmt(d.gia_chua_vat), r1: '—', t2: '—', r2: '—' };
+    if (!st) return { t1: '—', r1: '—', t2: '—', r2: '—' };
     return { t1: fmt(st.ton_thue1), r1: fmt(st.ton_thuc1), t2: fmt(st.ton_thue2 as any), r2: fmt(st.ton_thuc2 as any) };
   }
 
@@ -297,7 +316,7 @@ function Screen() {
     }
     const poolBaseAll = [...dmThue].sort((a, b) => {
       const sa = soTon.find((s) => String(s.cap1||'').toUpperCase() === String(a.cap1||'').toUpperCase())?.thua ?? 0;
-      const sb = soTon.find((s) => s.cap1 === b.cap1)?.thua ?? 0;
+      const sb = soTon.find((s) => String(s.cap1||'').toUpperCase() === String(b.cap1||'').toUpperCase())?.thua ?? 0;
       return sb - sa;
     });
     const poolBaseFiltered = poolBaseAll.filter((d) => {
@@ -402,7 +421,13 @@ function Screen() {
         used.add(cand.ma_thue);
         trial.push({ ma: cand.ma_thue, ten: cand.ten_thue, sl: String(clampedWant), giaChua: String(cand.gia_chua_vat), vat: cand.vat, giaDa: String(giaDa), lk: { ma: false, sl: false, gia: false } });
         const u2 = trial.map((r, i) => (!r.lk.sl ? i : -1)).filter((i) => i >= 0);
-        if (u2.length) tuneSL(need, trial as any, u2);
+        if (u2.length) {
+          tuneSL(need, trial as any, u2);
+          for (const ui of u2) {
+            const th = getThua(trial[ui].ma);
+            if (th !== 999999 && parseDot(trial[ui].sl) > th) trial[ui].sl = String(Math.max(1, th));
+          }
+        }
         tong = trial.reduce((s, r) => s + (parseDot(r.sl) || 0) * (parseDot(r.giaDa) || 0), 0);
       }
       return { trial, tong, diff: Math.abs(tong - need) };
@@ -416,10 +441,13 @@ function Screen() {
     }
     const top = shuffleWithSeed(poolBase.slice(0, topN), seed);
     let pool: any[] = [...top, ...poolBase.slice(topN)];
+    let khachFallbackNote = '';
     if (forKhach && khachRows.length) {
       const rawKhachPool = khachRows.slice(0, 10).map((r) => ({ ma_thue: r.ma_thue, ten_thue: r.ten_thue, gia_chua_vat: dmThue.find((d) => d.ma_thue === r.ma_thue)?.gia_chua_vat ?? 150000, vat: dmThue.find((d) => d.ma_thue === r.ma_thue)?.vat ?? 10 }));
-      const khachPoolFiltered = rawKhachPool.filter((x: any) => { const t = getThua(x.ma_thue); return t !== 999999 && t > 0 && Number(x.gia_chua_vat) > 0; });
-      const khachPool = khachPoolFiltered.length ? khachPoolFiltered : rawKhachPool.filter((x: any) => Number(x.gia_chua_vat) > 0).slice(0, 5);
+      const khachPool = rawKhachPool.filter((x: any) => { const t = getThua(x.ma_thue); return t !== 999999 && t > 0 && Number(x.gia_chua_vat) > 0; });
+      if (!khachPool.length) {
+        khachFallbackNote = ' (các mã khách từng mua đã hết thừa nên gợi ý từ mã còn thừa)';
+      }
       const other = pool.filter((p) => !khachPool.some((k) => k.ma_thue === p.ma_thue));
       pool = [...khachPool as any, ...other] as any;
     }
@@ -438,8 +466,8 @@ function Screen() {
     if (!variant) {
       const { trial: raw, diff } = buildTrial(pool, inv, khachRows);
       const trial = sortByGiaDesc(raw);
-      setInv(trial);
-      setGoiyMsg(diff <= 10000 ? `Đã gợi ý — lệch ${diff.toLocaleString('vi-VN')}đ ✓` : `Đã gợi ý — lệch ${diff.toLocaleString('vi-VN')}đ, bấm Sửa giá dòng cuối để khớp 100%`);
+      updateInv(trial);
+      setGoiyMsg((diff <= 10000 ? `Đã gợi ý — lệch ${diff.toLocaleString('vi-VN')}đ ✓` : `Đã gợi ý — lệch ${diff.toLocaleString('vi-VN')}đ, bấm Sửa giá dòng cuối để khớp 100%`) + khachFallbackNote);
       return;
     }
 
@@ -470,8 +498,8 @@ function Screen() {
       if (diff <= 10000) break;
     }
     if (best) {
-      setInv(best.trial);
-      setGoiyMsg(best.diff <= 10000 ? `Đã gợi ý phương án khác — lệch ${best.diff.toLocaleString('vi-VN')}đ ✓` : `Đã gợi ý phương án khác — lệch ${best.diff.toLocaleString('vi-VN')}đ, bấm Sửa giá dòng cuối để khớp 100%`);
+      updateInv(best.trial);
+      setGoiyMsg((best.diff <= 10000 ? `Đã gợi ý phương án khác — lệch ${best.diff.toLocaleString('vi-VN')}đ ✓` : `Đã gợi ý phương án khác — lệch ${best.diff.toLocaleString('vi-VN')}đ, bấm Sửa giá dòng cuối để khớp 100%`) + khachFallbackNote);
     }
   }
 
@@ -482,63 +510,101 @@ function Screen() {
     const row = inv[idx];
     const sl = parseDot(row.sl) || 1;
     const can = target - tongTruoc;
+    if (can <= 0) {
+      setGoiyErr(`Tổng các dòng khác (${fmt(tongTruoc)}đ) đã vượt mục tiêu (${fmt(target)}đ) — hãy giảm SL hoặc xóa bớt dòng trước khi sửa giá dòng ${idx + 1}.`);
+      return;
+    }
     const giaDaMoi = Math.max(1000, Math.round(can / sl));
     const next = [...inv];
     next[idx] = { ...row, giaDa: String(giaDaMoi), giaChua: String(calcGiaChua(giaDaMoi, row.vat)), lk: { ...row.lk, gia: true } };
-    setInv(next);
-    setGoiyMsg(`Đã sửa giá dòng ${idx + 1} cho khớp 100% ✓`);
+    updateInv(next);
+    setGoiyMsg(`Đã sửa giá dòng ${idx + 1} cho khớp mục tiêu ✓`);
   }
 
   async function luuXuat() {
+    if (savingInv || savedInv) return;
+    setGoiyErr('');
+    setGoiyMsg('');
+
     // Kiểm tra có dữ liệu hợp lệ không
     const validRows = inv.filter((x) => x.ma && parseDot(x.sl) > 0);
     if (validRows.length === 0) {
-      setGoiyMsg('❌ Chưa có dòng nào hợp lệ (cần có mã + số lượng > 0)');
+      setGoiyErr('Chưa có dòng nào hợp lệ (cần có mã thuế + số lượng > 0).');
       return;
     }
 
     // Kiểm tra tổng tiền
-    const tong = inv.reduce((s, r) => s + (parseDot(r.sl) || 0) * (parseDot(r.giaDa) || 0), 0);
+    const tong = validRows.reduce((s, r) => s + (parseDot(r.sl) || 0) * (parseDot(r.giaDa) || 0), 0);
     if (tong <= 0) {
-      setGoiyMsg('❌ Tổng tiền = 0, không thể lưu');
+      setGoiyErr('Tổng tiền = 0, không thể lưu.');
       return;
     }
 
     // Kiểm tra lệch (chỉ cảnh báo, vẫn cho lưu nếu user muốn)
-    const lech = Math.abs(tong - target);
-    if (target > 0 && lech > 10000) {
-      if (!confirm(`⚠️ Lệch ${lech.toLocaleString('vi-VN')}đ (>10k).\n\nVẫn muốn lưu & xuất?`)) {
+    const lechVal = Math.abs(tong - target);
+    if (target > 0 && lechVal > 10000) {
+      if (!confirm(`⚠️ Lệch ${lechVal.toLocaleString('vi-VN')}đ (>10k).\n\nVẫn muốn lưu & xuất?`)) {
         setGoiyMsg('Đã hủy — bấm "Sửa giá dòng chọn" để khớp 100%');
         return;
       }
     }
 
-    const h = await authHeader();
-    const r = await fetch('/api/ho-tro-xuat-hoa-don/hoa-don', { method: 'POST', headers: { ...h, 'Content-Type': 'application/json' }, body: JSON.stringify({ ngay, khach_ma: khach || null, khach_ten: khach ? (khachList.find((k:any)=>k.ma_kh===khach)?.ten_kh ?? null) : null, tu_ngay: khTu, den_ngay: khDen, tong_vat: tong, dong: inv }) });
-    if (r.ok) {
-      // xuất Excel MISA ngay
-      try {
-        const XLSX = await import('xlsx');
-        const rows = validRows.map((x) => ({
-          'Mã hàng': x.ma,
-          'Tên hàng': x.ten,
-          'Số lượng': parseDot(x.sl),
-          'Đơn giá': parseDot(x.giaChua),
-          'VAT%': x.vat,
-          'Thành tiền chưa VAT': parseDot(x.sl) * parseDot(x.giaChua),
-          'Tiền VAT': Math.round(parseDot(x.sl) * parseDot(x.giaChua) * x.vat / 100),
-          'Thành tiền đã VAT': parseDot(x.sl) * parseDot(x.giaDa),
-        }));
-        const ws = XLSX.utils.json_to_sheet(rows);
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, 'HoaDon');
-        XLSX.writeFile(wb, `HoaDon_${ngay}_${Date.now()}.xlsx`);
-      } catch {}
-      // Đợi load lại tồn (đã trừ) trước khi báo xong - để gợi ý lần sau dùng data mới
-      await Promise.all([loadLs(), loadSoTon()]);
-      setGoiyMsg('Đã lưu & xuất ✓');
+    const effectiveNgay = tonNgay || ngay;
+    setSavingInv(true);
+    try {
+      const h = await authHeader();
+      const r = await fetch('/api/ho-tro-xuat-hoa-don/hoa-don', {
+        method: 'POST',
+        headers: { ...h, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ngay: effectiveNgay,
+          khach_ma: khach || null,
+          khach_ten: khach ? (khachList.find((k: any) => k.ma_kh === khach)?.ten_kh ?? null) : null,
+          tu_ngay: khTu,
+          den_ngay: khDen,
+          tong_vat: tong,
+          dong: validRows,
+        }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok) {
+        // Xuất Excel ngay (đảm bảo Thành tiền chưa VAT + Tiền VAT = Thành tiền đã VAT)
+        try {
+          const XLSX = await import('xlsx');
+          const rows = validRows.map((x) => {
+            const sl = parseDot(x.sl);
+            const giaChua = parseDot(x.giaChua);
+            const giaDa = parseDot(x.giaDa);
+            const ttChua = sl * giaChua;
+            const ttDa = sl * giaDa;
+            return {
+              'Mã hàng': x.ma,
+              'Tên hàng': x.ten,
+              'Số lượng': sl,
+              'Đơn giá': giaChua,
+              'VAT%': x.vat,
+              'Thành tiền chưa VAT': ttChua,
+              'Tiền VAT': ttDa - ttChua,
+              'Thành tiền đã VAT': ttDa,
+            };
+          });
+          const ws = XLSX.utils.json_to_sheet(rows);
+          const wb = XLSX.utils.book_new();
+          XLSX.utils.book_append_sheet(wb, ws, 'HoaDon');
+          XLSX.writeFile(wb, `HoaDon_${effectiveNgay}_${Date.now()}.xlsx`);
+        } catch {}
+        // Đợi load lại tồn (đã trừ) trước khi báo xong
+        await Promise.all([loadLs(), loadSoTon()]);
+        setSavedInv(true);
+        setGoiyMsg(`Đã lưu & xuất hóa đơn thành công (sổ tồn ngày ${fmtD(effectiveNgay)}) ✓`);
+      } else {
+        setGoiyErr(j.error ?? `Lỗi lưu hóa đơn (${r.status})`);
+      }
+    } catch (e: unknown) {
+      setGoiyErr(e instanceof Error ? e.message : 'Lỗi kết nối máy chủ khi lưu hóa đơn');
+    } finally {
+      setSavingInv(false);
     }
-    else { const j = await r.json(); setGoiyMsg(j.error ?? 'Lỗi'); }
   }
 
   async function loadAmis() {
@@ -596,7 +662,7 @@ function Screen() {
         const url = window.URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `AMIS_Export_${new Date().toISOString().slice(0, 10)}.xlsx`;
+        a.download = `AMIS_Export_${todayVN()}.xlsx`;
         a.click();
         window.URL.revokeObjectURL(url);
         setAmisMsg('✓ Đã xuất Excel');
@@ -902,13 +968,13 @@ function Screen() {
                               onBlur={() => setTimeout(() => setMaOpen((o) => (o === i ? null : o)), 180)}
                               onChange={(e) => { const v = e.target.value; setMaQuery((m) => ({ ...m, [i]: v })); if (v.trim()) setMaOpen(i); else setMaOpen(null);
                                 const exact = dmThue.find((x) => x.ma_thue.toLowerCase() === v.toLowerCase());
-                                if (exact) { const nxt = [...inv]; nxt[i] = { ...r, ma: exact.ma_thue, ten: exact.ten_thue, vat: exact.vat, lk: { ...r.lk, ma: true } }; if (!r.lk.gia) { nxt[i].giaChua = String(exact.gia_chua_vat); nxt[i].giaDa = String(calcGiaDa(exact.gia_chua_vat, exact.vat)); } setInv(nxt); }
-                                else if (!v) { const nxt = [...inv]; nxt[i] = { ...r, ma: '', ten: '', lk: { ...r.lk, ma: false } }; setInv(nxt); }
+                                if (exact) { const nxt = [...inv]; nxt[i] = { ...r, ma: exact.ma_thue, ten: exact.ten_thue, vat: exact.vat, lk: { ...r.lk, ma: true } }; if (!r.lk.gia) { nxt[i].giaChua = String(exact.gia_chua_vat); nxt[i].giaDa = String(calcGiaDa(exact.gia_chua_vat, exact.vat)); } updateInv(nxt); }
+                                else if (!v) { const nxt = [...inv]; nxt[i] = { ...r, ma: '', ten: '', lk: { ...r.lk, ma: false } }; updateInv(nxt); }
                               }}
                               placeholder="Gõ mã…"
                               className={`w-[200px] rounded border px-2 py-1 text-[11px] font-mono ${r.lk.ma ? 'border-[#0f2a4a] bg-blue-50 font-semibold' : 'border-slate-200 bg-white'}`}
                             />
-                            {r.lk.ma && <button onClick={() => { const nxt = [...inv]; nxt[i] = { ...r, lk: { ...r.lk, ma: false } }; setInv(nxt); }} className="text-[11px] text-slate-500 hover:text-[#1e3a8a]">↺</button>}
+                            {r.lk.ma && <button onClick={() => { const nxt = [...inv]; nxt[i] = { ...r, lk: { ...r.lk, ma: false } }; updateInv(nxt); }} className="text-[11px] text-slate-500 hover:text-[#1e3a8a]">↺</button>}
                             {maOpen === i && (() => {
                               const q = (maQuery[i] ?? '').trim().toLowerCase();
                               if (!q) return null;
@@ -916,7 +982,7 @@ function Screen() {
                               if (!opts.length) return null;
                               return <div className="absolute left-0 top-[28px] z-30 max-h-[180px] w-[520px] overflow-auto rounded-lg border border-slate-200 bg-white shadow-lg">
                                 {opts.map((d) => (
-                                  <button key={d.ma_thue} onMouseDown={(e) => { e.preventDefault(); const nxt = [...inv]; nxt[i] = { ...r, ma: d.ma_thue, ten: d.ten_thue, vat: d.vat, lk: { ...r.lk, ma: true } }; if (!r.lk.gia) { nxt[i].giaChua = String(d.gia_chua_vat); nxt[i].giaDa = String(calcGiaDa(d.gia_chua_vat, d.vat)); } setInv(nxt); setMaOpen(null); }} className="w-full truncate px-3 py-1.5 text-left text-xs hover:bg-slate-50">
+                                  <button key={d.ma_thue} onMouseDown={(e) => { e.preventDefault(); const nxt = [...inv]; nxt[i] = { ...r, ma: d.ma_thue, ten: d.ten_thue, vat: d.vat, lk: { ...r.lk, ma: true } }; if (!r.lk.gia) { nxt[i].giaChua = String(d.gia_chua_vat); nxt[i].giaDa = String(calcGiaDa(d.gia_chua_vat, d.vat)); } updateInv(nxt); setMaOpen(null); }} className="w-full truncate px-3 py-1.5 text-left text-xs hover:bg-slate-50">
                                     {d.ma_thue} - {d.ten_thue}
                                   </button>
                                 ))}
@@ -925,25 +991,35 @@ function Screen() {
                           </div>
                         </td>
                         <td className="px-2 py-1 max-w-[220px] truncate text-slate-600" title={r.ten}>{r.ten || '—'}</td>
-                        {(() => { const th1 = (() => { const d = dmThue.find(x => x.ma_thue === r.ma); if (!d) return null; const s = soTon.find(s => s.cap1 === d.cap1); return s ? Number(s.thua ?? 0) : null; })(); const th2 = (() => { const d = dmThue.find(x => x.ma_thue === r.ma); if (!d || !d.cap2) return null; const s = soTon.find(s => String(s.cap2||'').toUpperCase() === String(d.cap2||'').toUpperCase()); if (s) return Number(s.thua ?? 0); const s1 = soTon.find(s => s.cap1 === d.cap1); return s1 ? Number(s1.thua ?? 0) : null; })(); return <><td className={`px-2 py-1 text-right tabular-nums text-[11px] font-bold ${th1 == null ? '' : th1 > 0 ? 'text-emerald-600 bg-emerald-50' : th1 < 0 ? 'text-red-600 bg-red-50' : ''}`}>{th1 == null ? '—' : th1 > 0 ? `+${th1}` : String(th1)}</td><td className={`px-2 py-1 text-right tabular-nums text-[11px] font-bold ${th2 == null || th2 === 0 ? '' : th2 > 0 ? 'text-emerald-600 bg-emerald-50' : th2 < 0 ? 'text-red-600 bg-red-50' : ''}`}>{th2 == null ? '—' : th2 === 0 ? '0' : th2 > 0 ? `+${th2}` : String(th2)}</td></>; })()}
+                        {(() => {
+                          const d = dmThue.find((x) => x.ma_thue === r.ma);
+                          const s1 = d ? soTon.find((s) => String(s.cap1 || '').toUpperCase() === String(d.cap1 || '').toUpperCase()) : null;
+                          const th1 = s1 ? Number(s1.thua ?? 0) : null;
+                          const s2 = d && d.cap2 ? soTon.find((s) => String(s.cap2 || '').toUpperCase() === String(d.cap2 || '').toUpperCase()) : null;
+                          const th2 = s2 && s2.ton_thue2 !== '—' && s2.ton_thue2 != null ? Number(s2.ton_thue2) - Number(s2.ton_thuc2 ?? 0) : null;
+                          return <>
+                            <td className={`px-2 py-1 text-right tabular-nums text-[11px] font-bold ${th1 == null ? '' : th1 > 0 ? 'text-emerald-600 bg-emerald-50' : th1 < 0 ? 'text-red-600 bg-red-50' : ''}`}>{th1 == null ? '—' : th1 > 0 ? `+${th1}` : String(th1)}</td>
+                            <td className={`px-2 py-1 text-right tabular-nums text-[11px] font-bold ${th2 == null || th2 === 0 ? '' : th2 > 0 ? 'text-emerald-600 bg-emerald-50' : th2 < 0 ? 'text-red-600 bg-red-50' : ''}`}>{th2 == null ? '—' : th2 === 0 ? '0' : th2 > 0 ? `+${th2}` : String(th2)}</td>
+                          </>;
+                        })()}
                         <td className="px-2 py-1">
                           <div className="flex items-center gap-1 justify-end">
                             <span className={`h-2 w-2 rounded-full ${r.lk.sl ? 'bg-emerald-500' : r.sl ? 'bg-amber-400' : 'bg-slate-300'}`} />
-                            <input value={r.sl ? fmtDot(r.sl) : ''} onChange={(e) => { const raw = e.target.value.replace(/\./g, '').replace(/,/g, ''); const nxt = [...inv]; nxt[i] = { ...r, sl: raw, lk: { ...r.lk, sl: raw !== '' } }; setInv(nxt); }} className={`w-[64px] rounded border px-2 py-1 text-right text-[11px] ${r.lk.sl ? 'border-[#0f2a4a] bg-blue-50 font-semibold' : 'border-slate-200'}`} inputMode="numeric" />
-                            {r.lk.sl && <button onClick={() => { const nxt = [...inv]; nxt[i] = { ...r, lk: { ...r.lk, sl: false } }; setInv(nxt); }} className="text-[11px] text-slate-500">↺</button>}
+                            <input value={r.sl ? fmtDot(r.sl) : ''} onChange={(e) => { const raw = e.target.value.replace(/\./g, '').replace(/,/g, ''); const nxt = [...inv]; nxt[i] = { ...r, sl: raw, lk: { ...r.lk, sl: raw !== '' } }; updateInv(nxt); }} className={`w-[64px] rounded border px-2 py-1 text-right text-[11px] ${r.lk.sl ? 'border-[#0f2a4a] bg-blue-50 font-semibold' : 'border-slate-200'}`} inputMode="numeric" />
+                            {r.lk.sl && <button onClick={() => { const nxt = [...inv]; nxt[i] = { ...r, lk: { ...r.lk, sl: false } }; updateInv(nxt); }} className="text-[11px] text-slate-500">↺</button>}
                           </div>
                         </td>
                         <td className="px-2 py-1">
                           <div className="flex items-center gap-1 justify-end">
                             <span className={`h-2 w-2 rounded-full ${r.lk.gia ? 'bg-emerald-500' : r.giaChua ? 'bg-amber-400' : 'bg-slate-300'}`} />
-                            <input value={r.giaChua ? fmtDot(r.giaChua) : ''} onChange={(e) => { const raw = e.target.value.replace(/\./g, '').replace(/,/g, ''); const nxt = [...inv]; const giaDa = raw ? String(calcGiaDa(Number(raw), r.vat)) : ''; nxt[i] = { ...r, giaChua: raw, giaDa, lk: { ...r.lk, gia: raw !== '' } }; setInv(nxt); }} className={`w-[96px] rounded border px-2 py-1 text-right text-[11px] tabular-nums ${r.lk.gia ? 'border-[#0f2a4a] bg-blue-50 font-semibold' : 'border-slate-200'}`} inputMode="numeric" />
+                            <input value={r.giaChua ? fmtDot(r.giaChua) : ''} onChange={(e) => { const raw = e.target.value.replace(/\./g, '').replace(/,/g, ''); const nxt = [...inv]; const giaDa = raw ? String(calcGiaDa(Number(raw), r.vat)) : ''; nxt[i] = { ...r, giaChua: raw, giaDa, lk: { ...r.lk, gia: raw !== '' } }; updateInv(nxt); }} className={`w-[96px] rounded border px-2 py-1 text-right text-[11px] tabular-nums ${r.lk.gia ? 'border-[#0f2a4a] bg-blue-50 font-semibold' : 'border-slate-200'}`} inputMode="numeric" />
                           </div>
                         </td>
                         <td className="px-2 py-1"><span className="rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-700">{r.vat}%</span></td>
                         <td className="px-2 py-1">
                           <div className="flex items-center gap-1 justify-end">
-                            <input value={r.giaDa ? fmtDot(r.giaDa) : ''} onChange={(e) => { const raw = e.target.value.replace(/\./g, '').replace(/,/g, ''); const nxt = [...inv]; const giaChua = raw ? String(calcGiaChua(Number(raw), r.vat)) : ''; nxt[i] = { ...r, giaDa: raw, giaChua, lk: { ...r.lk, gia: raw !== '' } }; setInv(nxt); }} className={`w-[96px] rounded border px-2 py-1 text-right text-[11px] tabular-nums ${r.lk.gia ? 'border-[#0f2a4a] bg-blue-50 font-semibold' : 'border-slate-200'}`} inputMode="numeric" />
-                            {r.lk.gia && <button onClick={() => { const nxt = [...inv]; nxt[i] = { ...r, lk: { ...r.lk, gia: false } }; setInv(nxt); }} className="text-[11px] text-slate-500">↺</button>}
+                            <input value={r.giaDa ? fmtDot(r.giaDa) : ''} onChange={(e) => { const raw = e.target.value.replace(/\./g, '').replace(/,/g, ''); const nxt = [...inv]; const giaChua = raw ? String(calcGiaChua(Number(raw), r.vat)) : ''; nxt[i] = { ...r, giaDa: raw, giaChua, lk: { ...r.lk, gia: raw !== '' } }; updateInv(nxt); }} className={`w-[96px] rounded border px-2 py-1 text-right text-[11px] tabular-nums ${r.lk.gia ? 'border-[#0f2a4a] bg-blue-50 font-semibold' : 'border-slate-200'}`} inputMode="numeric" />
+                            {r.lk.gia && <button onClick={() => { const nxt = [...inv]; nxt[i] = { ...r, lk: { ...r.lk, gia: false } }; updateInv(nxt); }} className="text-[11px] text-slate-500">↺</button>}
                           </div>
                         </td>
                         <td className="px-2 py-1 text-right tabular-nums font-semibold">{fmt((parseDot(r.sl) || 0) * (parseDot(r.giaDa) || 0))}</td>
@@ -951,26 +1027,59 @@ function Screen() {
                         <td className="px-2 py-1 text-right tabular-nums bg-slate-50">{ton.r1}</td>
                         <td className="px-2 py-1 text-right tabular-nums bg-slate-50">{ton.t2}</td>
                         <td className="px-2 py-1 text-right tabular-nums bg-slate-50">{ton.r2}</td>
-                        <td className="px-2 py-1"><button onClick={() => setInv((prev) => prev.filter((_, idx) => idx !== i))} className="text-slate-400 hover:text-red-600">×</button></td>
+                        <td className="px-2 py-1"><button onClick={() => updateInv((prev) => prev.filter((_, idx) => idx !== i))} className="text-slate-400 hover:text-red-600">×</button></td>
                       </tr>
                     );
                   })}
-                    <tr><td colSpan={16} className="border-t border-slate-200 bg-slate-50 px-2 py-2 text-center"><button onClick={() => setInv((prev) => [...prev, { ma: '', ten: '', sl: '', giaChua: '', vat: 10, giaDa: '', lk: { ma: false, sl: false, gia: false } }])} className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold hover:border-[#1e3a8a]">+ Thêm dòng</button> <span className="text-xs text-slate-500">— thêm dòng ngay trong bảng</span></td></tr>
+                    <tr><td colSpan={16} className="border-t border-slate-200 bg-slate-50 px-2 py-2 text-center"><button onClick={() => updateInv((prev) => [...prev, { ma: '', ten: '', sl: '', giaChua: '', vat: 10, giaDa: '', lk: { ma: false, sl: false, gia: false } }])} className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold hover:border-[#1e3a8a]">+ Thêm dòng</button> <span className="text-xs text-slate-500">— thêm dòng ngay trong bảng</span></td></tr>
                   </tbody>
                   <tfoot><tr className="border-t-2 border-slate-200 bg-slate-50 font-bold"><td colSpan={10} className="px-2 py-1.5 text-right text-xs">Tổng đã VAT</td><td className="px-2 py-1.5 text-right tabular-nums">{fmt(tongCalc)}</td><td colSpan={5}></td></tr></tfoot>
                 </table>
               </div>
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {opt === 3 ? <button onClick={() => doGoiY(true, true)} className="rounded-lg bg-[#1e3a8a] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1e40af]">✨ Gợi ý hóa đơn cho khách này</button>
                     : <button onClick={() => { const hasData = inv.some(r => r.ma); doGoiY(false, hasData); }} className="rounded-lg bg-[#1e3a8a] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1e40af]">✨ Gợi ý</button>}
                   <button onClick={suaGiaCuoi} className="rounded-lg border border-slate-200 px-4 py-1.5 text-xs font-semibold hover:border-[#1e3a8a]">Sửa giá dòng chọn cho khớp 100%</button>
-                  <button onClick={() => { setInv([{ ma: '', ten: '', sl: '', giaChua: '', vat: 10, giaDa: '', lk: { ma: false, sl: false, gia: false } }, { ma: '', ten: '', sl: '', giaChua: '', vat: 10, giaDa: '', lk: { ma: false, sl: false, gia: false } }, { ma: '', ten: '', sl: '', giaChua: '', vat: 10, giaDa: '', lk: { ma: false, sl: false, gia: false } }]); setMaQuery({}); setMaOpen(null); setGoiyMsg(''); setGoiySeed(0); }} className="rounded-lg border border-slate-200 px-4 py-1.5 text-xs font-semibold">↺ Làm mới</button>
+                  <button onClick={() => { updateInv([{ ma: '', ten: '', sl: '', giaChua: '', vat: 10, giaDa: '', lk: { ma: false, sl: false, gia: false } }, { ma: '', ten: '', sl: '', giaChua: '', vat: 10, giaDa: '', lk: { ma: false, sl: false, gia: false } }, { ma: '', ten: '', sl: '', giaChua: '', vat: 10, giaDa: '', lk: { ma: false, sl: false, gia: false } }]); setMaQuery({}); setMaOpen(null); setGoiyMsg(''); setGoiySeed(0); }} className="rounded-lg border border-slate-200 px-4 py-1.5 text-xs font-semibold">↺ Làm mới</button>
                 </div>
+                {tonNgay !== ngay && (
+                  <span className="rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-800 ring-1 ring-amber-200">
+                    Đang dùng sổ tồn ngày {fmtD(tonNgay)} (ngày {fmtD(ngay)} chưa import tồn)
+                  </span>
+                )}
               </div>
-              {goiyMsg && <p className="mt-2 text-xs text-slate-600">{goiyMsg}</p>}
+              {goiyErr && (
+                <div className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                  ❌ {goiyErr}
+                </div>
+              )}
+              {goiyMsg && !goiyErr && (
+                <div className={`mt-2 rounded-lg border px-3 py-2 text-xs font-medium ${savedInv ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>
+                  {goiyMsg}
+                </div>
+              )}
               <div className="mt-3 flex justify-end">
-                <button onClick={luuXuat} className="rounded-lg bg-emerald-600 px-5 py-2 text-sm font-bold text-white hover:bg-emerald-700">💾 Lưu & Xuất Excel/CSV (MISA)</button>
+                {(() => {
+                  const canSaveInv = inv.some((x) => x.ma && parseDot(x.sl) > 0) && tongCalc > 0;
+                  const disabled = !canSaveInv || savingInv || savedInv;
+                  const cls = savedInv
+                    ? 'bg-emerald-100 text-emerald-700 cursor-not-allowed'
+                    : savingInv
+                      ? 'bg-emerald-400 text-white cursor-wait'
+                      : !canSaveInv
+                        ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                        : 'bg-emerald-600 text-white hover:bg-emerald-700';
+                  return (
+                    <button
+                      onClick={luuXuat}
+                      disabled={disabled}
+                      className={`rounded-lg px-5 py-2 text-sm font-bold transition ${cls}`}
+                    >
+                      {savingInv ? '⏳ Đang lưu & xuất...' : savedInv ? '✓ Đã lưu & xuất' : '💾 Lưu & Xuất Excel/CSV (MISA)'}
+                    </button>
+                  );
+                })()}
               </div>
             </div>
           </div>
