@@ -454,6 +454,7 @@ function Screen() {
   }
 
   function doGoiY(forKhach = false, variant = false) {
+    setGoiyErr('');
     const need = target;
     if (!need) { setGoiyMsg('Nhập tổng tiền đã VAT trước'); return; }
     const seed = goiySeed + 1; setGoiySeed(seed);
@@ -623,35 +624,96 @@ function Screen() {
       return;
     }
 
-    // variant: thử nhiều pool khác nhau, chọn phương án lệch nhỏ nhất và ≤10k nếu có
-    const baseForVariant = inv.map((r) => ({ ...r, lk: { ...r.lk } }));
-    // xóa mã chưa chốt để bốc lại
-    for (let i = 0; i < baseForVariant.length; i++) if (!baseForVariant[i].lk.ma) { baseForVariant[i].ma = ''; baseForVariant[i].ten = ''; baseForVariant[i].giaChua = ''; baseForVariant[i].giaDa = ''; baseForVariant[i].sl = ''; }
+    // variant: thử nhiều pool khác nhau, ưu tiên đổi sang bộ mã khác với bảng hiện tại, chọn lệch nhỏ nhất (≤10k dừng sớm)
+    const trialSig = (rows: typeof inv) =>
+      rows.filter((r) => r.ma).map((r) => `${r.ma}:${parseDot(r.sl)}`).sort().join('|');
+    const maSetSig = (rows: typeof inv) =>
+      rows.filter((r) => r.ma).map((r) => r.ma).sort().join('|');
 
-    let best: { trial: typeof inv; diff: number } | null = null;
-    for (let attempt = 0; attempt < 12; attempt++) {
-      const shuffled = shuffleWithSeed(poolBase, seed + 7 + attempt * 13);
-      let p: any[] = [...shuffled.slice(0, topN), ...shuffled.slice(topN)];
+    const currentSig = trialSig(inv);
+    const currentMaSig = maSetSig(inv);
+    const prevFreeMas = new Set(inv.filter((r) => r.ma && !r.lk.ma).map((r) => r.ma));
+
+    const baseForVariant = inv.map((r) => ({ ...r, lk: { ...r.lk } }));
+    // xóa mã chưa chốt để bốc lại (nhả luôn lk.gia / lk.sl trên dòng chưa chốt mã để tránh kẹt giá 0đ)
+    for (let i = 0; i < baseForVariant.length; i++) {
+      if (!baseForVariant[i].lk.ma) {
+        baseForVariant[i].ma = '';
+        baseForVariant[i].ten = '';
+        baseForVariant[i].giaChua = '';
+        baseForVariant[i].giaDa = '';
+        baseForVariant[i].sl = '';
+        baseForVariant[i].lk = { ma: false, sl: false, gia: false };
+      }
+    }
+
+    const allLockedMa = baseForVariant.length > 0 && baseForVariant.every((r) => r.lk.ma);
+    if (allLockedMa && currentSig) {
+      setGoiyMsg('Tất cả các dòng đều đang chốt mã — nhấn ↺ bên cạnh mã để mở chốt nếu muốn gợi ý phương án khác');
+      return;
+    }
+
+    let bestDiffMa: { trial: typeof inv; diff: number } | null = null;
+    let bestDiffAny: { trial: typeof inv; diff: number } | null = null;
+
+    for (let attempt = 0; attempt < 24; attempt++) {
+      const shuffled = shuffleWithSeed(poolBase, seed * 31 + 7 + attempt * 13);
+      const preferFresh = attempt < 12 && prevFreeMas.size > 0;
+      const freshOther = preferFresh ? shuffled.filter((x: any) => !prevFreeMas.has(x.ma_thue)) : shuffled;
+      const usedOther = preferFresh ? shuffled.filter((x: any) => prevFreeMas.has(x.ma_thue)) : [];
+      let p: any[] = [...freshOther, ...usedOther];
+
       if (forKhach && khachRows.length) {
-        const kpRaw = khachRows.slice(0, 10).map((r) => ({ ma_thue: r.ma_thue, ten_thue: r.ten_thue, gia_chua_vat: dmThue.find((d) => d.ma_thue === r.ma_thue)?.gia_chua_vat ?? 150000, vat: dmThue.find((d) => d.ma_thue === r.ma_thue)?.vat ?? 10 }));
-        const kp = kpRaw.filter((x: any) => { const t = getThua(x.ma_thue); return t !== 999999 && t > 0 && Number(x.gia_chua_vat) > 0; });
-        const kpShuffled = shuffleWithSeed(kp as any, seed + 3 + attempt) as any;
-        const other = p.filter((x: any) => !kpShuffled.some((k: any) => k.ma_thue === x.ma_thue));
-        p = [...kpShuffled, ...other];
-        const off = (attempt * 3) % Math.max(1, p.length);
-        p = [...p.slice(off), ...p.slice(0, off)];
-      } else {
-        const off = (attempt * 5) % Math.max(1, p.length);
+        const kpRaw = khachRows.slice(0, 10).map((r) => ({
+          ma_thue: r.ma_thue,
+          ten_thue: r.ten_thue,
+          gia_chua_vat: dmThue.find((d) => d.ma_thue === r.ma_thue)?.gia_chua_vat ?? 150000,
+          vat: dmThue.find((d) => d.ma_thue === r.ma_thue)?.vat ?? 10,
+        }));
+        const kp = kpRaw.filter((x: any) => {
+          const t = getThua(x.ma_thue);
+          return t !== 999999 && t > 0 && Number(x.gia_chua_vat) > 0;
+        });
+        const kpShuffled = shuffleWithSeed(kp as any, seed * 17 + 3 + attempt * 5) as any[];
+        const kpFresh = preferFresh ? kpShuffled.filter((k: any) => !prevFreeMas.has(k.ma_thue)) : kpShuffled;
+        const kpUsed = preferFresh ? kpShuffled.filter((k: any) => prevFreeMas.has(k.ma_thue)) : [];
+        const kpOrdered = [...kpFresh, ...kpUsed];
+        const other = p.filter((x: any) => !kpOrdered.some((k: any) => k.ma_thue === x.ma_thue));
+        p = [...kpOrdered, ...other];
+        if (attempt >= 4 && p.length > 1) {
+          const off = ((seed + attempt) * 3) % p.length;
+          p = [...p.slice(off), ...p.slice(0, off)];
+        }
+      } else if (attempt > 0 && p.length > 1) {
+        const off = ((seed + attempt) * 5) % p.length;
         p = [...p.slice(off), ...p.slice(0, off)];
       }
+
       const { trial: raw, diff } = buildTrial(p, baseForVariant, khachRows);
       const trial = sortByGiaDesc(raw);
-      if (!best || diff < best.diff) best = { trial, diff };
-      if (diff <= 10000) break;
+      const sig = trialSig(trial);
+      const mSig = maSetSig(trial);
+
+      if (mSig && mSig !== currentMaSig) {
+        if (!bestDiffMa || diff < bestDiffMa.diff) bestDiffMa = { trial, diff };
+        if (diff <= 10000) break;
+      } else if (sig && sig !== currentSig) {
+        if (!bestDiffAny || diff < bestDiffAny.diff) bestDiffAny = { trial, diff };
+      }
     }
-    if (best) {
-      updateInv(best.trial);
-      setGoiyMsg((best.diff <= 10000 ? `Đã gợi ý phương án khác — lệch ${best.diff.toLocaleString('vi-VN')}đ ✓` : `Đã gợi ý phương án khác — lệch ${best.diff.toLocaleString('vi-VN')}đ, bấm Sửa giá dòng cuối để khớp 100%`) + khachFallbackNote);
+
+    const chosen = bestDiffMa ?? bestDiffAny;
+    if (chosen) {
+      const prefix = currentSig ? 'Đã gợi ý phương án khác' : 'Đã gợi ý';
+      updateInv(chosen.trial);
+      setGoiyMsg(
+        (chosen.diff <= 10000
+          ? `${prefix} — lệch ${chosen.diff.toLocaleString('vi-VN')}đ ✓`
+          : `${prefix} — lệch ${chosen.diff.toLocaleString('vi-VN')}đ, bấm Sửa giá dòng cuối để khớp 100%`) +
+          khachFallbackNote,
+      );
+    } else {
+      setGoiyMsg('Không còn phương án khác (số mã còn thừa quá ít hoặc các dòng đã chốt mã)' + khachFallbackNote);
     }
   }
 
