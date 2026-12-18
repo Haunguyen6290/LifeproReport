@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { RequireAuth, useAuth } from '@/components/RequireAuth';
 import { AppSidebar } from '@/components/AppSidebar';
 import { supabase } from '@/lib/supabase/client';
-import { fmtDot, parseDot, tuneSL } from '@/lib/ho-tro-xuat-hoa-don/calc';
+import { fmtDot, parseDot } from '@/lib/ho-tro-xuat-hoa-don/calc';
+import { calcGiaChua, calcGiaDa, suggestInvoice, type SuggestInvRow } from '@/lib/ho-tro-xuat-hoa-don/suggest';
 import { CapCombobox } from '@/components/CapCombobox';
 
 const fmt = (n: number | string) => {
@@ -80,7 +81,7 @@ function Screen() {
   const [khDen, setKhDen] = useState(today);
   const [khachRows, setKhachRows] = useState<any[]>([]);
   const [khachList, setKhachList] = useState<any[]>([]);
-  type InvRow = { ma: string; ten: string; sl: string; giaChua: string; vat: number; giaDa: string; lk: { ma: boolean; sl: boolean; gia: boolean } };
+  type InvRow = SuggestInvRow;
   const [inv, setInv] = useState<InvRow[]>([
     { ma: '', ten: '', sl: '', giaChua: '', vat: 10, giaDa: '', lk: { ma: false, sl: false, gia: false } },
     { ma: '', ten: '', sl: '', giaChua: '', vat: 10, giaDa: '', lk: { ma: false, sl: false, gia: false } },
@@ -325,9 +326,6 @@ function Screen() {
   const lech = tongCalc - target;
   const lechOk = Math.abs(lech) <= 10000 && tongCalc > 0 && target > 0;
 
-  function calcGiaDa(giaChua: number, vat: number) { return Math.round(giaChua * (1 + vat / 100)); }
-  function calcGiaChua(giaDa: number, vat: number) { return Math.round(giaDa / (1 + vat / 100)); }
-
   async function saveDm() {
     const h = await authHeader();
     const body = { kind: dmFormOpen, ma: dmForm.ma.trim(), ten: dmForm.ten.trim(), cap1: dmForm.cap1.trim(), cap2: dmForm.cap2.trim(), gia_chua_vat: parseDot(dmForm.gia), vat: Number(dmForm.vat) };
@@ -457,297 +455,22 @@ function Screen() {
 
   function doGoiY(forKhach = false, variant = false) {
     setGoiyErr('');
-    const need = target;
-    if (!need) { setGoiyMsg('Nhập tổng tiền đã VAT trước'); return; }
-    const seed = goiySeed + 1; setGoiySeed(seed);
-    function shuffleWithSeed<T>(arr: T[], s: number): T[] {
-      const a = [...arr]; let cur = s * 9301 + 49297;
-      for (let i = a.length - 1; i > 0; i--) {
-        cur = (cur * 9301 + 49297) % 233280;
-        const j = Math.floor((cur / 233280) * (i + 1));
-        [a[i], a[j]] = [a[j], a[i]];
-      }
-      return a;
-    }
-    const poolBaseAll = [...dmThue].sort((a, b) => {
-      const sa = soTon.find((s) => String(s.cap1||'').toUpperCase() === String(a.cap1||'').toUpperCase())?.thua ?? 0;
-      const sb = soTon.find((s) => String(s.cap1||'').toUpperCase() === String(b.cap1||'').toUpperCase())?.thua ?? 0;
-      return sb - sa;
+    const nextSeed = goiySeed + 1;
+    setGoiySeed(nextSeed);
+    const res = suggestInvoice({
+      target,
+      inv,
+      dmThue,
+      soTon,
+      khachRows,
+      forKhach,
+      variant,
+      seed: nextSeed,
+      history: goiyHistoryRef.current,
     });
-    const poolBaseFiltered = poolBaseAll.filter((d) => {
-      const t = getThua(d.ma_thue);
-      return t !== 999999 && t > 0 && Number(d.gia_chua_vat) > 0;
-    });
-    const poolBaseWithThua = poolBaseFiltered.length ? poolBaseFiltered : [];
-    // Nếu chọn Gợi ý theo khách mà pool khách lọc sạch (thừa 0), giữ pool thừa để vẫn ra đủ mã/thừa, fallback pool rộng chỉ khi không phải theo khách
-    const poolBase = poolBaseWithThua.length ? poolBaseWithThua : (forKhach ? [] : poolBaseAll.filter((d) => Number(d.gia_chua_vat) > 0));
-
-    function buildTrial(pool: any[], baseInv: typeof inv, forKhachRows: any[]): { trial: typeof inv; tong: number; diff: number } {
-      const trial = baseInv.map((r) => ({ ...r, lk: { ...r.lk } }));
-      const used = new Set(trial.filter((r) => !!r.ma).map((r) => r.ma));
-      let idx = 0;
-      for (let i = 0; i < trial.length; i++) {
-        if (!trial[i].ma && !trial[i].lk.ma) {
-          let cand: any = null;
-          let guard = pool.length * 2;
-          while (guard-- > 0) {
-            const c = pool[idx++ % pool.length];
-            if (!c) break;
-            if (used.has(c.ma_thue)) continue;
-            cand = c; break;
-          }
-          if (!cand) continue;
-          used.add(cand.ma_thue);
-          trial[i].ma = cand.ma_thue; trial[i].ten = cand.ten_thue; trial[i].vat = cand.vat;
-          if (!trial[i].lk.gia) { trial[i].giaChua = String(cand.gia_chua_vat); trial[i].giaDa = String(calcGiaDa(cand.gia_chua_vat, cand.vat)); }
-        }
-        if (!trial[i].giaDa && trial[i].giaChua && !trial[i].lk.gia) trial[i].giaDa = String(calcGiaDa(parseDot(trial[i].giaChua), trial[i].vat));
-        if (!trial[i].giaChua && trial[i].giaDa && !trial[i].lk.gia) trial[i].giaChua = String(calcGiaChua(parseDot(trial[i].giaDa), trial[i].vat));
-      }
-      for (let i = 0; i < trial.length; i++) {
-        if (trial[i].lk.sl) continue;
-        const thua = getThua(trial[i].ma);
-        if (thua !== 999999 && parseDot(trial[i].sl) > thua) trial[i].sl = String(Math.max(1, thua));
-      }
-      const unlocked = trial.map((r, i) => (!r.lk.sl ? i : -1)).filter((i) => i >= 0);
-      if (unlocked.length) {
-        unlocked.forEach((i) => {
-          const giaDa = parseDot(trial[i].giaDa) || 1;
-          const thua = getThua(trial[i].ma);
-          const maxSl = thua !== 999999 ? Math.max(1, thua) : 999999;
-          // trần SL hợp lý theo giá: tránh 1 mã rẻ ôm SL quá lớn
-          const capByGia = giaDa >= 1000000 ? Math.min(maxSl, 12) : giaDa >= 300000 ? Math.min(maxSl, 20) : Math.min(maxSl, 40);
-          const want = Math.max(1, Math.round(need / unlocked.length / giaDa) || 1);
-          trial[i].sl = String(Math.min(want, capByGia));
-        });
-        tuneSL(need, trial as any, unlocked);
-        for (const i of unlocked) {
-          const th = getThua(trial[i].ma);
-          if (th !== 999999 && parseDot(trial[i].sl) > th) trial[i].sl = String(th);
-        }
-      }
-      let tong = trial.reduce((s, r) => s + (parseDot(r.sl) || 0) * (parseDot(r.giaDa) || 0), 0);
-      let guard = 40;
-      while (Math.abs(tong - need) > 10000 && guard-- > 0) {
-        const cand = trial.map((r, i) => (!r.lk.sl ? i : -1)).filter((i) => i >= 0).sort((a, b) => parseDot(trial[a].giaDa) - parseDot(trial[b].giaDa));
-        if (!cand.length) break;
-        let improved = false;
-        for (const i of cand) {
-          const giaDa = parseDot(trial[i].giaDa) || 1;
-          const curSL = parseDot(trial[i].sl) || 1;
-          const thua = getThua(trial[i].ma);
-          const diff = need - tong;
-          if (diff > 0) {
-            if (thua !== 999999 && curSL >= thua) continue;
-            trial[i].sl = String(curSL + 1);
-            const nt = tong + giaDa;
-            if (Math.abs(nt - need) < Math.abs(tong - need)) { tong = nt; improved = true; break; } else trial[i].sl = String(curSL);
-          } else if (curSL > 1) {
-            trial[i].sl = String(curSL - 1);
-            const nt = tong - giaDa;
-            if (Math.abs(nt - need) < Math.abs(tong - need)) { tong = nt; improved = true; break; } else trial[i].sl = String(curSL);
-          }
-        }
-        if (!improved) break;
-      }
-      // thêm dòng nếu vẫn lệch >10k và chưa đủ 5 dòng — NHƯNG tôn trọng số dòng user để trống
-      // Nếu user để trống n dòng (không có dòng nào đã chốt) thì không tự thêm dòng thứ n+1
-      const userIntendedCount = baseInv.filter((r: any) => !r.lk.ma && !r.lk.sl && !r.lk.gia).length === baseInv.length ? baseInv.length : 5;
-      let addGuard = 20;
-      while (Math.abs(tong - need) > 10000 && trial.length < userIntendedCount && addGuard-- > 0) {
-        let cand: any = null;
-        let g = pool.length + 5;
-        while (g-- > 0) {
-          const c: any = pool[idx++ % pool.length];
-          if (!c) break;
-          if (used.has(c.ma_thue)) continue;
-          cand = c; break;
-        }
-        if (!cand) break;
-        const thua = getThua(cand.ma_thue);
-        const giaDa = calcGiaDa(cand.gia_chua_vat, cand.vat);
-        const remain = need - tong;
-        if (Math.abs(remain) <= 10000) break;
-        // chỉ thêm dòng nếu còn thừa và remain đủ lớn
-        if (thua !== 999999 && thua <= 0) continue;
-        const want = Math.max(1, Math.round(Math.abs(remain) / giaDa) || 1);
-        const clampedWant = thua !== 999999 ? Math.min(want, thua) : want;
-        if (remain < 0 && trial.length >= 3) break; // đã thừa tiền thì không thêm dòng dương nữa
-        used.add(cand.ma_thue);
-        trial.push({ ma: cand.ma_thue, ten: cand.ten_thue, sl: String(clampedWant), giaChua: String(cand.gia_chua_vat), vat: cand.vat, giaDa: String(giaDa), lk: { ma: false, sl: false, gia: false } });
-        const u2 = trial.map((r, i) => (!r.lk.sl ? i : -1)).filter((i) => i >= 0);
-        if (u2.length) {
-          tuneSL(need, trial as any, u2);
-          for (const ui of u2) {
-            const th = getThua(trial[ui].ma);
-            if (th !== 999999 && parseDot(trial[ui].sl) > th) trial[ui].sl = String(Math.max(1, th));
-          }
-        }
-        tong = trial.reduce((s, r) => s + (parseDot(r.sl) || 0) * (parseDot(r.giaDa) || 0), 0);
-      }
-      return { trial, tong, diff: Math.abs(tong - need) };
-    }
-
-    const topN = Math.min(14, poolBase.length);
-    // Nếu pool rỗng (theo khách mà không còn thừa), báo rõ thay vì gợi ý SL 0 lệch chục triệu
-    if (!poolBase.length) {
-      setGoiyMsg(forKhach ? 'Không còn mã nào đủ thừa để gợi ý cho khách này — kiểm tra tồn (thừa 0) hoặc cập nhật giá' : 'Không còn mã nào đủ thừa để gợi ý — kiểm tra tồn');
-      return;
-    }
-    const top = shuffleWithSeed(poolBase.slice(0, topN), seed);
-    let pool: any[] = [...top, ...poolBase.slice(topN)];
-    let khachFallbackNote = '';
-    const buildKhachPool = () => {
-      const seenMa = new Set<string>();
-      const out: any[] = [];
-      for (const r of khachRows) {
-        if (!r.ma_thue || seenMa.has(r.ma_thue)) continue;
-        seenMa.add(r.ma_thue);
-        const dm = dmThue.find((d) => d.ma_thue === r.ma_thue);
-        const gia = dm?.gia_chua_vat ?? 150000;
-        const vat = dm?.vat ?? 10;
-        const t = getThua(r.ma_thue);
-        if (t !== 999999 && t > 0 && Number(gia) > 0) {
-          out.push({ ma_thue: r.ma_thue, ten_thue: r.ten_thue, gia_chua_vat: gia, vat });
-        }
-        if (out.length >= 10) break;
-      }
-      return out;
-    };
-    const khachPoolBase = forKhach && khachRows.length ? buildKhachPool() : [];
-    if (forKhach && khachRows.length) {
-      if (!khachPoolBase.length) {
-        khachFallbackNote = ' (các mã khách từng mua đã hết thừa nên gợi ý từ mã còn thừa)';
-      }
-      const other = pool.filter((p) => !khachPoolBase.some((k) => k.ma_thue === p.ma_thue));
-      pool = [...khachPoolBase, ...other] as any;
-    }
-
-    // helper: sắp xếp trial theo giá đã VAT giảm dần (cao -> thấp), giữ chốt ở trên nếu có
-    function sortByGiaDesc(trial: typeof inv) {
-      const locked = trial.filter((r) => r.lk.ma || r.lk.sl || r.lk.gia);
-      const free = trial.filter((r) => !r.lk.ma && !r.lk.sl && !r.lk.gia);
-      free.sort((a, b) => parseDot(b.giaDa) - parseDot(a.giaDa));
-      // trộn lại: đã chốt giữ vị trí đầu, còn lại sort cao->thấp
-      if (!locked.length) return free.length ? free : trial;
-      // nếu có chốt, chỉ sort phần free và ghép sau locked, rồi sort toàn bộ free cao->thấp, locked giữ nguyên thứ tự
-      return [...locked, ...free];
-    }
-
-    const trialSig = (rows: typeof inv) =>
-      rows.filter((r) => r.ma).map((r) => `${r.ma}:${parseDot(r.sl)}`).sort().join('|');
-    const maSetSig = (rows: typeof inv) =>
-      rows.filter((r) => r.ma).map((r) => r.ma).sort().join('|');
-
-    if (!variant) {
-      const { trial: raw, diff } = buildTrial(pool, inv, khachRows);
-      const trial = sortByGiaDesc(raw);
-      const mSig = maSetSig(trial);
-      if (mSig) goiyHistoryRef.current = [mSig];
-      updateInv(trial);
-      setGoiyMsg((diff <= 10000 ? `Đã gợi ý — lệch ${diff.toLocaleString('vi-VN')}đ ✓` : `Đã gợi ý — lệch ${diff.toLocaleString('vi-VN')}đ, bấm Sửa giá dòng cuối để khớp 100%`) + khachFallbackNote);
-      return;
-    }
-
-    // variant: thử nhiều pool khác nhau, ưu tiên đổi sang bộ mã chưa gợi ý gần đây, chọn lệch nhỏ nhất (≤10k dừng sớm)
-    const currentSig = trialSig(inv);
-    const currentMaSig = maSetSig(inv);
-    const prevFreeMas = new Set(inv.filter((r) => r.ma && !r.lk.ma).map((r) => r.ma));
-    if (currentMaSig && !goiyHistoryRef.current.includes(currentMaSig)) {
-      goiyHistoryRef.current = [...goiyHistoryRef.current.slice(-14), currentMaSig];
-    }
-    const seenMaSigs = new Set(goiyHistoryRef.current);
-
-    const baseForVariant = inv.map((r) => ({ ...r, lk: { ...r.lk } }));
-    // xóa mã chưa chốt để bốc lại (nhả lk.gia để tránh kẹt giá 0đ sau "Sửa giá dòng chọn", nhưng giữ SL nếu user đã chốt SL)
-    for (let i = 0; i < baseForVariant.length; i++) {
-      if (!baseForVariant[i].lk.ma) {
-        const keepSl = baseForVariant[i].lk.sl;
-        baseForVariant[i].ma = '';
-        baseForVariant[i].ten = '';
-        baseForVariant[i].giaChua = '';
-        baseForVariant[i].giaDa = '';
-        if (!keepSl) baseForVariant[i].sl = '';
-        baseForVariant[i].lk = { ma: false, sl: keepSl, gia: false };
-      }
-    }
-
-    const allLockedBoth = baseForVariant.length > 0 && baseForVariant.every((r) => r.lk.ma && r.lk.sl);
-    if (allLockedBoth && currentSig) {
-      setGoiyMsg('Tất cả các dòng đều đang chốt cả mã và SL — nhấn ↺ để mở chốt nếu muốn gợi ý lại');
-      return;
-    }
-
-    const allLockedMaOnly = baseForVariant.length > 0 && baseForVariant.every((r) => r.lk.ma);
-
-    let bestUnseenMa: { trial: typeof inv; diff: number; mSig: string } | null = null;
-    let bestDiffMa: { trial: typeof inv; diff: number; mSig: string } | null = null;
-    let bestDiffAny: { trial: typeof inv; diff: number; mSig: string } | null = null;
-
-    const maxAttempts = allLockedMaOnly ? 1 : 24;
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      const shuffled = shuffleWithSeed(poolBase, seed * 31 + 7 + attempt * 13);
-      const preferFresh = attempt < 12 && prevFreeMas.size > 0;
-      const freshOther = preferFresh ? shuffled.filter((x: any) => !prevFreeMas.has(x.ma_thue)) : shuffled;
-      const usedOther = preferFresh ? shuffled.filter((x: any) => prevFreeMas.has(x.ma_thue)) : [];
-      let p: any[] = [...freshOther, ...usedOther];
-
-      if (forKhach && khachRows.length) {
-        const kpShuffled = shuffleWithSeed(khachPoolBase as any, seed * 17 + 3 + attempt * 5) as any[];
-        const kpFresh = preferFresh ? kpShuffled.filter((k: any) => !prevFreeMas.has(k.ma_thue)) : kpShuffled;
-        const kpUsed = preferFresh ? kpShuffled.filter((k: any) => prevFreeMas.has(k.ma_thue)) : [];
-        const kpOrdered = [...kpFresh, ...kpUsed];
-        const other = p.filter((x: any) => !kpOrdered.some((k: any) => k.ma_thue === x.ma_thue));
-        p = [...kpOrdered, ...other];
-        if (attempt >= 4 && p.length > 1) {
-          const off = ((seed + attempt) * 3) % p.length;
-          p = [...p.slice(off), ...p.slice(0, off)];
-        }
-      } else if (attempt > 0 && p.length > 1) {
-        const off = ((seed + attempt) * 5) % p.length;
-        p = [...p.slice(off), ...p.slice(0, off)];
-      }
-
-      const { trial: raw, diff } = buildTrial(p, baseForVariant, khachRows);
-      const trial = sortByGiaDesc(raw);
-      const sig = trialSig(trial);
-      const mSig = maSetSig(trial);
-
-      if (mSig && mSig !== currentMaSig) {
-        if (!seenMaSigs.has(mSig)) {
-          if (!bestUnseenMa || diff < bestUnseenMa.diff) bestUnseenMa = { trial, diff, mSig };
-          if (diff <= 10000) break;
-        } else if (!bestDiffMa || diff < bestDiffMa.diff) {
-          bestDiffMa = { trial, diff, mSig };
-        }
-      } else if (sig && sig !== currentSig) {
-        if (!bestDiffAny || diff < bestDiffAny.diff) bestDiffAny = { trial, diff, mSig };
-      }
-    }
-
-    const chosen = bestUnseenMa ?? bestDiffMa ?? bestDiffAny;
-    if (chosen) {
-      if (chosen.mSig) {
-        if (bestUnseenMa) {
-          goiyHistoryRef.current = [...goiyHistoryRef.current.slice(-14), chosen.mSig];
-        } else if (bestDiffMa) {
-          // Đã quay vòng hết các phương án mới -> reset lịch sử bắt đầu vòng mới
-          goiyHistoryRef.current = [currentMaSig, chosen.mSig].filter(Boolean);
-        }
-      }
-      const prefix = !currentSig || allLockedMaOnly ? 'Đã gợi ý' : 'Đã gợi ý phương án khác';
-      updateInv(chosen.trial);
-      setGoiyMsg(
-        (chosen.diff <= 10000
-          ? `${prefix} — lệch ${chosen.diff.toLocaleString('vi-VN')}đ ✓`
-          : `${prefix} — lệch ${chosen.diff.toLocaleString('vi-VN')}đ, bấm Sửa giá dòng cuối để khớp 100%`) +
-          khachFallbackNote,
-      );
-    } else if (allLockedMaOnly) {
-      setGoiyMsg('Tất cả các dòng đều đang chốt mã (SL đã tối ưu theo mục tiêu) — nhấn ↺ bên cạnh mã nếu muốn đổi mã khác');
-    } else {
-      setGoiyMsg('Không còn phương án khác (số mã còn thừa quá ít hoặc các dòng đã chốt mã)' + khachFallbackNote);
-    }
+    goiyHistoryRef.current = res.nextHistory;
+    if (res.updated) updateInv(res.inv);
+    setGoiyMsg(res.msg);
   }
 
   function suaGiaCuoi() {
