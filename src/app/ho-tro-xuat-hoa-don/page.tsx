@@ -4,6 +4,7 @@ import { RequireAuth, useAuth } from '@/components/RequireAuth';
 import { AppSidebar } from '@/components/AppSidebar';
 import { supabase } from '@/lib/supabase/client';
 import { fmtDot, parseDot, tuneSL } from '@/lib/ho-tro-xuat-hoa-don/calc';
+import { CapCombobox } from '@/components/CapCombobox';
 
 const fmt = (n: number | string) => {
   const v = typeof n === 'string' ? parseDot(n) : Number(n || 0);
@@ -28,20 +29,48 @@ function Screen() {
   const [tonNgay, setTonNgay] = useState(today);
 
   // DM
+  type CapCatalogItem = { id: string; loai: 1 | 2; ma: string; ghi_chu: string; thueCount: number; thucCount: number };
   const [dmThue, setDmThue] = useState<DmThue[]>([]);
   const [dmThuc, setDmThuc] = useState<DmThuc[]>([]);
+  const [dmCap1, setDmCap1] = useState<CapCatalogItem[]>([]);
+  const [dmCap2, setDmCap2] = useState<CapCatalogItem[]>([]);
+  const [capSubTab, setCapSubTab] = useState<1 | 2>(1);
+  const [newCapMa, setNewCapMa] = useState('');
+  const [newCapNote, setNewCapNote] = useState('');
+  const [editCap, setEditCap] = useState<null | { id: string; loai: 1 | 2; ma: string; ghi_chu: string }>(null);
+  const [capMsg, setCapMsg] = useState('');
   const [qCap, setQCap] = useState('');
   const [dmFormOpen, setDmFormOpen] = useState<null | 'thue' | 'thuc'>(null);
   const [dmForm, setDmForm] = useState({ ma: '', ten: '', cap1: '', cap2: '', gia: '', vat: '10' });
   const [dmMsg, setDmMsg] = useState('');
 
   // Ton
+  type NeedCapItem = { ma: string; ten: string; sl: number; cap1: string; cap2: string; isNew: boolean };
+  type UnmatchedCapItem = { cap1: string; count: number; totalSl: number; sampleMa: string };
+  type TonPreview = {
+    kind: 'thue' | 'thuc';
+    ngay: string;
+    soDong: number;
+    newCount: number;
+    missingCapCount: number;
+    needCap: NeedCapItem[];
+    unmatchedCaps: UnmatchedCapItem[];
+    unmatchedCapsTotal: number;
+    capList: string[];
+    cap1List?: string[];
+    cap2List?: string[];
+    existingInvoicesCount: number;
+  };
   const [soTon, setSoTon] = useState<SoTonRow[]>([]);
   const [qTon, setQTon] = useState('');
   const [tonMsg, setTonMsg] = useState('');
-  const [missing, setMissing] = useState<any[]>([]);
-  const [capList, setCapList] = useState<string[]>([]);
+  const [tonErr, setTonErr] = useState('');
   const [tonBusy, setTonBusy] = useState(false);
+  const [tonCommitting, setTonCommitting] = useState(false);
+  const [tonFile, setTonFile] = useState<File | null>(null);
+  const [tonPreview, setTonPreview] = useState<TonPreview | null>(null);
+  const [tonAssigns, setTonAssigns] = useState<Record<string, { cap1: string; cap2: string }>>({});
+  const [onlyPosNeedCap, setOnlyPosNeedCap] = useState(true);
 
   // Goi y
   const [opt, setOpt] = useState<1 | 2 | 3>(1);
@@ -93,7 +122,7 @@ function Screen() {
   // Edit inline DM
   const [editThue, setEditThue] = useState<null | { ma: string; ten: string; cap1: string; cap2: string; gia: string; vat: string }>(null);
   const [editThuc, setEditThuc] = useState<null | { ma: string; ten: string; cap1: string; cap2: string }>(null);
-  const [dmTab, setDmTab] = useState<'thue' | 'thuc'>('thue');
+  const [dmTab, setDmTab] = useState<'thue' | 'thuc' | 'cap'>('thue');
   const [tonTab, setTonTab] = useState<'thue' | 'thuc'>('thue');
 
   const canEdit = can('quan_ly_cai_dat') || can('ke_toan') || can('xem_tai_chinh');
@@ -110,6 +139,84 @@ function Screen() {
     const j = await r.json();
     if (r.ok) { setDmThue(j.dm_thue ?? []); setDmThuc(j.dm_thuc ?? []); }
   }
+  async function loadCaps() {
+    const h = await authHeader();
+    const r = await fetch('/api/ho-tro-xuat-hoa-don/cap', { headers: h });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) { setDmCap1(j.cap1 ?? []); setDmCap2(j.cap2 ?? []); }
+  }
+  async function quickCreateCap(loai: 1 | 2, ma: string): Promise<string> {
+    const clean = ma.trim();
+    if (!clean) return '';
+    try {
+      const h = await authHeader();
+      const r = await fetch('/api/ho-tro-xuat-hoa-don/cap', {
+        method: 'POST',
+        headers: { ...h, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ loai, ma: clean }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && j.row?.ma) {
+        await loadCaps();
+        return String(j.row.ma);
+      }
+    } catch { /* fallback dùng tên vừa gõ */ }
+    return clean;
+  }
+  async function addCapCatalog() {
+    const clean = newCapMa.trim();
+    if (!clean) { setCapMsg('Nhập Mã Tham Chiếu trước'); return; }
+    setCapMsg('');
+    const h = await authHeader();
+    const r = await fetch('/api/ho-tro-xuat-hoa-don/cap', {
+      method: 'POST',
+      headers: { ...h, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ loai: capSubTab, ma: clean, ghi_chu: newCapNote.trim() }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { setCapMsg(`❌ ${j.error ?? 'Lỗi thêm mã'}`); return; }
+    setNewCapMa('');
+    setNewCapNote('');
+    setCapMsg(j.existed ? `Mã "${j.row?.ma}" đã có sẵn trong danh mục.` : `✓ Đã thêm Mã Tham Chiếu ${capSubTab}: ${j.row?.ma}`);
+    await loadCaps();
+  }
+  async function saveEditCap() {
+    if (!editCap) return;
+    setCapMsg('');
+    const h = await authHeader();
+    const r = await fetch('/api/ho-tro-xuat-hoa-don/cap', {
+      method: 'PUT',
+      headers: { ...h, 'Content-Type': 'application/json' },
+      body: JSON.stringify(editCap),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { setCapMsg(`❌ ${j.error ?? 'Lỗi cập nhật'}`); return; }
+    setEditCap(null);
+    setCapMsg(`✓ Đã cập nhật${j.syncedThue || j.syncedThuc ? ` (đồng bộ ${j.syncedThue ?? 0} mã Thuế, ${j.syncedThuc ?? 0} mã Thực)` : ''}`);
+    await Promise.all([loadCaps(), loadDm(), loadSoTon()]);
+  }
+  async function deleteCapCatalog(item: CapCatalogItem) {
+    if (!confirm(`Xóa Mã Tham Chiếu "${item.ma}"?`)) return;
+    setCapMsg('');
+    const h = await authHeader();
+    const r = await fetch(`/api/ho-tro-xuat-hoa-don/cap?id=${encodeURIComponent(item.id)}`, { method: 'DELETE', headers: h });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { setCapMsg(`❌ ${j.error ?? 'Không xóa được'}`); return; }
+    setCapMsg(`✓ Đã xóa "${item.ma}"`);
+    await loadCaps();
+  }
+  const cap1Options = useMemo(() => {
+    const s = new Map<string, string>();
+    for (const c of dmCap1) s.set(c.ma.trim().toUpperCase(), c.ma.trim());
+    for (const c of (tonPreview?.cap1List ?? [])) if (c && !s.has(c.toUpperCase())) s.set(c.toUpperCase(), c);
+    return [...s.values()].sort();
+  }, [dmCap1, tonPreview]);
+  const cap2Options = useMemo(() => {
+    const s = new Map<string, string>();
+    for (const c of dmCap2) s.set(c.ma.trim().toUpperCase(), c.ma.trim());
+    for (const c of (tonPreview?.cap2List ?? [])) if (c && !s.has(c.toUpperCase())) s.set(c.toUpperCase(), c);
+    return [...s.values()].sort();
+  }, [dmCap2, tonPreview]);
   async function loadSoTon() {
     const h = await authHeader();
     const fetchTon = async (ngayStr: string) => {
@@ -181,8 +288,13 @@ function Screen() {
     if (r.ok) setLs(j.rows ?? []);
   }
 
-  useEffect(() => { loadDm(); loadKhachList(); }, []);
-  useEffect(() => { loadSoTon(); }, [ngay]);
+  useEffect(() => { loadDm(); loadCaps(); loadKhachList(); }, []);
+  useEffect(() => {
+    loadSoTon();
+    setTonPreview(null);
+    setTonFile(null);
+    setTonAssigns({});
+  }, [ngay]);
   useEffect(() => { if (tab === 'ls') loadLs(); }, [tab]);
 
   // đổi khách thì xóa data khách cũ để không gợi ý nhầm
@@ -221,7 +333,7 @@ function Screen() {
     const r = await fetch('/api/ho-tro-xuat-hoa-don/dm', { method: 'POST', headers: { ...h, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const j = await r.json();
     if (!r.ok) { setDmMsg(j.error ?? 'Lỗi'); return; }
-    setDmMsg('Đã thêm ✓'); setDmForm({ ma: '', ten: '', cap1: '', cap2: '', gia: '', vat: '10' }); loadDm();
+    setDmMsg('Đã thêm ✓'); setDmForm({ ma: '', ten: '', cap1: '', cap2: '', gia: '', vat: '10' }); loadDm(); loadCaps();
   }
 
   async function saveEditThue() {
@@ -229,14 +341,14 @@ function Screen() {
     const h = await authHeader();
     const r = await fetch('/api/ho-tro-xuat-hoa-don/dm', { method: 'PUT', headers: { ...h, 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'thue', ma: editThue.ma, ten: editThue.ten, cap1: editThue.cap1, cap2: editThue.cap2, gia_chua_vat: parseDot(editThue.gia), vat: Number(editThue.vat) }) });
     const j = await r.json(); if (!r.ok) { setDmMsg(j.error ?? 'Lỗi'); return; }
-    setEditThue(null); setDmMsg('Đã cập nhật ✓'); loadDm();
+    setEditThue(null); setDmMsg('Đã cập nhật ✓'); loadDm(); loadCaps();
   }
   async function saveEditThuc() {
     if (!editThuc) return;
     const h = await authHeader();
     const r = await fetch('/api/ho-tro-xuat-hoa-don/dm', { method: 'PUT', headers: { ...h, 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'thuc', ma: editThuc.ma, ten: editThuc.ten, cap1: editThuc.cap1, cap2: editThuc.cap2 }) });
     const j = await r.json(); if (!r.ok) { setDmMsg(j.error ?? 'Lỗi'); return; }
-    setEditThuc(null); setDmMsg('Đã cập nhật ✓'); loadDm();
+    setEditThuc(null); setDmMsg('Đã cập nhật ✓'); loadDm(); loadCaps();
   }
   async function deleteDm(kind: string, ma: string) {
     if (!confirm(`Xóa ${ma}?`)) return;
@@ -246,37 +358,77 @@ function Screen() {
     setDmMsg('Đã xóa ✓'); loadDm(); loadSoTon();
   }
 
-  async function importTon(kind: 'thue' | 'thuc', file: File) {
-    setTonBusy(true); setTonMsg(kind === 'thue' ? 'Đang import tồn thuế…' : 'Đang import tồn thực…');
+  async function previewTon(kind: 'thue' | 'thuc', file: File) {
+    setTonBusy(true);
+    setTonErr('');
+    setTonMsg('');
+    setTonPreview(null);
+    setTonFile(file);
+    setTonAssigns({});
     try {
       const h = await authHeader();
-      const fd = new FormData(); fd.append('file', file); fd.append('kind', kind); fd.append('ngay', ngay);
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('kind', kind);
+      fd.append('mode', 'preview');
+      fd.append('ngay', ngay);
       const r = await fetch('/api/ho-tro-xuat-hoa-don/ton', { method: 'POST', headers: h, body: fd });
-      let j: any = null;
-      try { j = await r.json(); } catch { setTonMsg('Lỗi phản hồi server'); return; }
-      if (!r.ok) { setTonMsg(j.error ?? `Lỗi ${r.status}`); return; }
-      setTonMsg(`Đã import ${j.soDong} dòng (${kind === 'thue' ? 'thuế' : 'thực'}) — ngày ${j.ngay}`);
-      setMissing(j.missing ?? []); setCapList(j.capList ?? []);
-      if ((j.missing ?? []).length) setTonMsg((m) => m + ` · ⚠ ${j.missing.length} mã thiếu Mã Tham Chiếu`);
-      await Promise.all([loadDm(), loadSoTon()]);
-    } catch (e: any) {
-      setTonMsg(e?.message ?? 'Lỗi kết nối');
+      const j = await r.json().catch(() => null);
+      if (!j) { setTonErr('Lỗi phản hồi server khi kiểm tra file'); return; }
+      if (!r.ok) { setTonErr(j.error ?? `Lỗi ${r.status}`); return; }
+      const initAssigns: Record<string, { cap1: string; cap2: string }> = {};
+      for (const item of (j.needCap ?? []) as NeedCapItem[]) {
+        initAssigns[item.ma] = { cap1: item.cap1 || '', cap2: item.cap2 || '' };
+      }
+      setTonAssigns(initAssigns);
+      setTonPreview(j as TonPreview);
+    } catch (e: unknown) {
+      setTonErr(e instanceof Error ? e.message : 'Lỗi kết nối');
     } finally {
       setTonBusy(false);
     }
   }
 
-  async function saveMissingCaps() {
-    const h = await authHeader();
-    for (const m of missing) {
-      const ma = m.ma_thue ?? m.ma_thuc;
-      const kind = m.ma_thue ? 'thue' : 'thuc';
-      const cap1 = String(m.cap1 ?? '').trim();
-      const cap2 = String(m.cap2 ?? '').trim();
-      if (!cap1) continue;
-      await fetch('/api/ho-tro-xuat-hoa-don/dm', { method: 'PUT', headers: { ...h, 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, ma, cap1, cap2 }) });
+  async function commitTon() {
+    if (!tonFile || !tonPreview || tonCommitting) return;
+    setTonCommitting(true);
+    setTonErr('');
+    setTonMsg('');
+    try {
+      const h = await authHeader();
+      const fd = new FormData();
+      fd.append('file', tonFile);
+      fd.append('kind', tonPreview.kind);
+      fd.append('mode', 'commit');
+      fd.append('ngay', tonPreview.ngay);
+      const cleanAssigns: Record<string, { cap1: string; cap2: string }> = {};
+      for (const [ma, v] of Object.entries(tonAssigns)) {
+        const c1 = String(v.cap1 ?? '').trim();
+        const c2 = String(v.cap2 ?? '').trim();
+        if (c1 || c2) cleanAssigns[ma] = { cap1: c1, cap2: c2 };
+      }
+      fd.append('capAssigns', JSON.stringify(cleanAssigns));
+      const r = await fetch('/api/ho-tro-xuat-hoa-don/ton', { method: 'POST', headers: h, body: fd });
+      const j = await r.json().catch(() => null);
+      if (!j) { setTonErr('Lỗi phản hồi server khi lưu tồn'); return; }
+      if (!r.ok) { setTonErr(j.error ?? `Lỗi ${r.status}`); return; }
+      const label = tonPreview.kind === 'thue' ? 'tồn thuế' : 'tồn thực';
+      const parts = [
+        `Đã lưu ${j.soDong} dòng ${label} (ngày ${fmtD(j.ngay)})`,
+        j.newCount ? `thêm ${j.newCount} mã mới` : '',
+        j.assignedCount ? `đã gán ${j.assignedCount} Mã Tham Chiếu` : '',
+        j.remainingMissingCount ? `còn ${j.remainingMissingCount} mã chưa gán Cap 1` : '',
+      ].filter(Boolean);
+      setTonMsg(`✓ ${parts.join(' · ')}`);
+      setTonPreview(null);
+      setTonFile(null);
+      setTonAssigns({});
+      await Promise.all([loadDm(), loadCaps(), loadSoTon()]);
+    } catch (e: unknown) {
+      setTonErr(e instanceof Error ? e.message : 'Lỗi kết nối');
+    } finally {
+      setTonCommitting(false);
     }
-    setMissing([]); loadDm(); loadSoTon();
   }
 
   function tonForMa(ma: string) {
@@ -711,72 +863,146 @@ function Screen() {
                   <div className="flex flex-wrap gap-2">
                     <input value={dmForm.ma} onChange={(e) => setDmForm({ ...dmForm, ma: e.target.value })} placeholder="Mã" className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm" />
                     <input value={dmForm.ten} onChange={(e) => setDmForm({ ...dmForm, ten: e.target.value })} placeholder="Tên" className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm" />
-                    <input value={dmForm.cap1} onChange={(e) => setDmForm({ ...dmForm, cap1: e.target.value })} placeholder="Mã Tham Chiếu 1" className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm" />
-                    <input value={dmForm.cap2} onChange={(e) => setDmForm({ ...dmForm, cap2: e.target.value })} placeholder="Mã Tham Chiếu 2" className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm" />
+                    <CapCombobox options={cap1Options} value={dmForm.cap1} onChange={(v) => setDmForm({ ...dmForm, cap1: v })} onCreateNew={(v) => quickCreateCap(1, v)} placeholder="Chọn/tạo Cap 1…" className="w-[180px]" />
+                    <CapCombobox options={cap2Options} value={dmForm.cap2} onChange={(v) => setDmForm({ ...dmForm, cap2: v })} onCreateNew={(v) => quickCreateCap(2, v)} placeholder="Chọn/tạo Cap 2…" className="w-[160px]" />
                     {dmFormOpen === 'thue' && (
                       <>
                         <input value={dmForm.gia} onChange={(e) => setDmForm({ ...dmForm, gia: e.target.value })} placeholder="Giá chưa VAT" className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm" />
-                        <select value={dmForm.vat} onChange={(e) => setDmForm({ ...dmForm, vat: e.target.value })} className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm"><option value="8">VAT 8%</option><option value="10">VAT 10%</option></select>
+                        <select value={dmForm.vat} onChange={(e) => setDmForm({ ...dmForm, vat: e.target.value })} className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm"><option value="0">VAT 0%</option><option value="5">VAT 5%</option><option value="8">VAT 8%</option><option value="10">VAT 10%</option></select>
                       </>
                     )}
                     <button onClick={saveDm} className="rounded-lg bg-[#1e3a8a] px-4 py-1.5 text-sm font-semibold text-white">Lưu</button>
                     <button onClick={() => setDmFormOpen(null)} className="rounded-lg border border-slate-200 px-4 py-1.5 text-sm">Hủy</button>
                   </div>
-                  {dmMsg && <p className="mt-2 text-xs text-slate-600">{dmMsg}</p>}
                 </div>
               )}
+              {dmMsg && <p className="mt-2 text-xs font-medium text-[#1e3a8a]">{dmMsg}</p>}
               <div className="mt-3">
                 <input value={qCap} onChange={(e) => setQCap(e.target.value)} placeholder="Tìm Mã Tham Chiếu 1 / 2 / mã…" className="w-full max-w-[320px] rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm" />
               </div>
             </div>
 
             <div className="rounded-xl border border-slate-200 bg-white p-3">
-                <div className="mb-2 flex items-center justify-between">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex gap-1 rounded-lg bg-slate-100 p-1">
                     <button onClick={() => setDmTab('thue')} className={`rounded-md px-3 py-1 text-xs font-bold ${dmTab === 'thue' ? 'bg-white shadow text-[#0f2a4a]' : 'text-slate-500'}`}>DM Thuế ({dmThue.length})</button>
                     <button onClick={() => setDmTab('thuc')} className={`rounded-md px-3 py-1 text-xs font-bold ${dmTab === 'thuc' ? 'bg-white shadow text-[#0f2a4a]' : 'text-slate-500'}`}>DM Thực ({dmThuc.length})</button>
+                    <button onClick={() => setDmTab('cap')} className={`rounded-md px-3 py-1 text-xs font-bold ${dmTab === 'cap' ? 'bg-white shadow text-[#0f2a4a]' : 'text-slate-500'}`}>Mã Tham Chiếu ({dmCap1.length + dmCap2.length})</button>
                   </div>
-                  <span className="text-[11px] text-slate-400">{dmTab === 'thue' ? 'Giá & VAT lấy theo file import tồn thuế (B/C/D/F/G)' : 'Mã thực · Tham chiếu'}</span>
+                  <span className="text-[11px] text-slate-400">
+                    {dmTab === 'thue' ? 'Giá & VAT lấy theo file import tồn thuế (B/C/D/F/G)' : dmTab === 'thuc' ? 'Mã thực · Tham chiếu' : 'Đổi tên Mã Tham Chiếu tự đồng bộ sang DM Thuế & DM Thực'}
+                  </span>
                 </div>
                 {dmTab === 'thue' ? (
                 <div className="max-h-[600px] overflow-auto rounded-lg border border-slate-200">
                   {editThue && (
-                    <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b border-amber-200 bg-amber-50 px-2 py-2">
+                    <div className="sticky top-0 z-20 flex flex-wrap items-center gap-2 border-b border-amber-200 bg-amber-50 px-2 py-2">
                       <span className="text-xs font-bold text-amber-800">Sửa: {editThue.ma}</span>
                       <input value={editThue.ten} onChange={(e) => setEditThue({ ...editThue, ten: e.target.value })} placeholder="Tên" className="min-w-[160px] flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs" />
-                      <input value={editThue.cap1} onChange={(e) => setEditThue({ ...editThue, cap1: e.target.value })} placeholder="Mã Tham Chiếu 1" className="w-[130px] rounded border border-slate-300 bg-white px-2 py-1 text-xs" />
-                      <input value={editThue.cap2} onChange={(e) => setEditThue({ ...editThue, cap2: e.target.value })} placeholder="Mã Tham Chiếu 2" className="w-[130px] rounded border border-slate-300 bg-white px-2 py-1 text-xs" />
+                      <CapCombobox options={cap1Options} value={editThue.cap1} onChange={(v) => setEditThue({ ...editThue, cap1: v })} onCreateNew={(v) => quickCreateCap(1, v)} placeholder="Cap 1…" className="w-[155px]" />
+                      <CapCombobox options={cap2Options} value={editThue.cap2} onChange={(v) => setEditThue({ ...editThue, cap2: v })} onCreateNew={(v) => quickCreateCap(2, v)} placeholder="Cap 2…" className="w-[140px]" />
                       <input value={editThue.gia} onChange={(e) => setEditThue({ ...editThue, gia: e.target.value })} placeholder="Giá chưa VAT" className="w-[90px] rounded border border-slate-300 bg-white px-2 py-1 text-xs" />
-                      <select value={editThue.vat} onChange={(e) => setEditThue({ ...editThue, vat: e.target.value })} className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"><option value="8">VAT 8%</option><option value="10">VAT 10%</option></select>
+                      <select value={editThue.vat} onChange={(e) => setEditThue({ ...editThue, vat: e.target.value })} className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"><option value="0">VAT 0%</option><option value="5">VAT 5%</option><option value="8">VAT 8%</option><option value="10">VAT 10%</option></select>
                       <button onClick={saveEditThue} className="rounded bg-[#1e3a8a] px-3 py-1 text-xs font-semibold text-white">Lưu</button>
                       <button onClick={() => setEditThue(null)} className="rounded border border-slate-200 bg-white px-3 py-1 text-xs">Hủy</button>
                     </div>
                   )}
                   <table className="w-full text-xs">
                     <thead><tr className="bg-slate-50 text-left text-slate-600"><th className="px-2 py-1.5">Mã thuế</th><th className="px-2 py-1.5">Tên</th><th className="px-2 py-1.5">Mã Tham Chiếu 1</th><th className="px-2 py-1.5">Mã Tham Chiếu 2</th><th className="px-2 py-1.5 text-right">Giá</th><th className="px-2 py-1.5">VAT</th><th className="px-2 py-1.5"></th></tr></thead>
-                    <tbody>{dmThue.filter((r) => !qCap || r.ma_thue.toLowerCase().includes(qCap.toLowerCase()) || r.cap1.toLowerCase().includes(qCap.toLowerCase())).slice(0, 400).map((r) => (
+                    <tbody>{dmThue.filter((r) => !qCap || r.ma_thue.toLowerCase().includes(qCap.toLowerCase()) || r.ten_thue.toLowerCase().includes(qCap.toLowerCase()) || r.cap1.toLowerCase().includes(qCap.toLowerCase()) || (r.cap2 || '').toLowerCase().includes(qCap.toLowerCase())).slice(0, 400).map((r) => (
                       <tr key={r.ma_thue} className="border-t border-slate-100 hover:bg-slate-50"><td className="px-2 py-1 font-mono">{r.ma_thue}</td><td className="px-2 py-1 max-w-[420px] truncate" title={r.ten_thue}>{r.ten_thue}</td><td className="px-2 py-1 font-mono">{r.cap1 || '—'}</td><td className="px-2 py-1 font-mono">{r.cap2 || '—'}</td><td className="px-2 py-1 text-right tabular-nums">{fmt(r.gia_chua_vat)}</td><td className="px-2 py-1">{r.vat}%</td><td className="px-2 py-1 whitespace-nowrap"><button onClick={() => setEditThue({ ma: r.ma_thue, ten: r.ten_thue, cap1: r.cap1, cap2: r.cap2, gia: String(r.gia_chua_vat), vat: String(r.vat) })} className="mr-2 text-xs font-semibold text-[#1e3a8a] hover:underline">Sửa</button><button onClick={() => deleteDm('thue', r.ma_thue)} className="text-xs text-red-600 hover:underline">Xóa</button></td></tr>
                     ))}</tbody>
                   </table>
                 </div>
-                ) : (
+                ) : dmTab === 'thuc' ? (
                 <div className="max-h-[600px] overflow-auto rounded-lg border border-slate-200">
                   {editThuc && (
-                    <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b border-amber-200 bg-amber-50 px-2 py-2">
+                    <div className="sticky top-0 z-20 flex flex-wrap items-center gap-2 border-b border-amber-200 bg-amber-50 px-2 py-2">
                       <span className="text-xs font-bold text-amber-800">Sửa: {editThuc.ma}</span>
                       <input value={editThuc.ten} onChange={(e) => setEditThuc({ ...editThuc, ten: e.target.value })} placeholder="Tên" className="min-w-[160px] flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs" />
-                      <input value={editThuc.cap1} onChange={(e) => setEditThuc({ ...editThuc, cap1: e.target.value })} placeholder="Mã Tham Chiếu 1" className="w-[130px] rounded border border-slate-300 bg-white px-2 py-1 text-xs" />
-                      <input value={editThuc.cap2} onChange={(e) => setEditThuc({ ...editThuc, cap2: e.target.value })} placeholder="Mã Tham Chiếu 2" className="w-[130px] rounded border border-slate-300 bg-white px-2 py-1 text-xs" />
+                      <CapCombobox options={cap1Options} value={editThuc.cap1} onChange={(v) => setEditThuc({ ...editThuc, cap1: v })} onCreateNew={(v) => quickCreateCap(1, v)} placeholder="Cap 1…" className="w-[155px]" />
+                      <CapCombobox options={cap2Options} value={editThuc.cap2} onChange={(v) => setEditThuc({ ...editThuc, cap2: v })} onCreateNew={(v) => quickCreateCap(2, v)} placeholder="Cap 2…" className="w-[140px]" />
                       <button onClick={saveEditThuc} className="rounded bg-[#1e3a8a] px-3 py-1 text-xs font-semibold text-white">Lưu</button>
                       <button onClick={() => setEditThuc(null)} className="rounded border border-slate-200 bg-white px-3 py-1 text-xs">Hủy</button>
                     </div>
                   )}
                   <table className="w-full text-xs">
                     <thead><tr className="bg-slate-50 text-left text-slate-600"><th className="px-2 py-1.5">Mã thực</th><th className="px-2 py-1.5">Tên</th><th className="px-2 py-1.5">Mã Tham Chiếu 1</th><th className="px-2 py-1.5">Mã Tham Chiếu 2</th><th className="px-2 py-1.5"></th></tr></thead>
-                    <tbody>{dmThuc.filter((r) => !qCap || r.ma_thuc.toLowerCase().includes(qCap.toLowerCase()) || r.cap1.toLowerCase().includes(qCap.toLowerCase())).slice(0, 400).map((r) => (
+                    <tbody>{dmThuc.filter((r) => !qCap || r.ma_thuc.toLowerCase().includes(qCap.toLowerCase()) || r.ten_thuc.toLowerCase().includes(qCap.toLowerCase()) || r.cap1.toLowerCase().includes(qCap.toLowerCase()) || (r.cap2 || '').toLowerCase().includes(qCap.toLowerCase())).slice(0, 400).map((r) => (
                       <tr key={r.ma_thuc} className="border-t border-slate-100 hover:bg-slate-50"><td className="px-2 py-1 font-mono">{r.ma_thuc}</td><td className="px-2 py-1 max-w-[420px] truncate" title={r.ten_thuc}>{r.ten_thuc}</td><td className="px-2 py-1 font-mono">{r.cap1 || '—'}</td><td className="px-2 py-1 font-mono">{r.cap2 || '—'}</td><td className="px-2 py-1 whitespace-nowrap"><button onClick={() => setEditThuc({ ma: r.ma_thuc, ten: r.ten_thuc, cap1: r.cap1, cap2: r.cap2 })} className="mr-2 text-xs font-semibold text-[#1e3a8a] hover:underline">Sửa</button><button onClick={() => deleteDm('thuc', r.ma_thuc)} className="text-xs text-red-600 hover:underline">Xóa</button></td></tr>
                     ))}</tbody>
                   </table>
+                </div>
+                ) : (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                    <div className="flex gap-1 rounded-md bg-white p-0.5 ring-1 ring-slate-200">
+                      <button onClick={() => { setCapSubTab(1); setEditCap(null); }} className={`rounded px-3 py-1 text-xs font-bold ${capSubTab === 1 ? 'bg-[#1e3a8a] text-white' : 'text-slate-600'}`}>Mã Tham Chiếu 1 ({dmCap1.length})</button>
+                      <button onClick={() => { setCapSubTab(2); setEditCap(null); }} className={`rounded px-3 py-1 text-xs font-bold ${capSubTab === 2 ? 'bg-[#1e3a8a] text-white' : 'text-slate-600'}`}>Mã Tham Chiếu 2 ({dmCap2.length})</button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input value={newCapMa} onChange={(e) => setNewCapMa(e.target.value)} placeholder={`Thêm Mã Tham Chiếu ${capSubTab} mới…`} className="w-[180px] rounded border border-slate-200 bg-white px-2.5 py-1 text-xs font-mono" />
+                      <input value={newCapNote} onChange={(e) => setNewCapNote(e.target.value)} placeholder="Ghi chú (tuỳ chọn)" className="w-[160px] rounded border border-slate-200 bg-white px-2.5 py-1 text-xs" />
+                      <button onClick={addCapCatalog} className="rounded bg-[#1e3a8a] px-3 py-1 text-xs font-semibold text-white hover:bg-[#1e40af]">+ Thêm</button>
+                    </div>
+                  </div>
+                  {capMsg && (
+                    <div className={`rounded-md border px-3 py-1.5 text-xs font-medium ${capMsg.startsWith('❌') ? 'border-red-200 bg-red-50 text-red-700' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>{capMsg}</div>
+                  )}
+                  <div className="max-h-[540px] overflow-auto rounded-lg border border-slate-200">
+                    {editCap && (
+                      <div className="sticky top-0 z-20 flex flex-wrap items-center gap-2 border-b border-amber-200 bg-amber-50 px-2.5 py-2">
+                        <span className="text-xs font-bold text-amber-800">Đổi tên Cap {editCap.loai}:</span>
+                        <input value={editCap.ma} onChange={(e) => setEditCap({ ...editCap, ma: e.target.value })} className="w-[180px] rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono" />
+                        <input value={editCap.ghi_chu} onChange={(e) => setEditCap({ ...editCap, ghi_chu: e.target.value })} placeholder="Ghi chú" className="min-w-[160px] flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs" />
+                        <button onClick={saveEditCap} className="rounded bg-[#1e3a8a] px-3 py-1 text-xs font-semibold text-white">Lưu & Đồng bộ</button>
+                        <button onClick={() => setEditCap(null)} className="rounded border border-slate-200 bg-white px-3 py-1 text-xs">Hủy</button>
+                      </div>
+                    )}
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="bg-slate-50 text-left text-slate-600">
+                          <th className="px-2.5 py-1.5">Mã Tham Chiếu {capSubTab}</th>
+                          <th className="px-2.5 py-1.5">Ghi chú</th>
+                          <th className="px-2.5 py-1.5 text-right">Mã Thuế</th>
+                          <th className="px-2.5 py-1.5 text-right">Mã Thực</th>
+                          <th className="px-2.5 py-1.5">Trạng thái</th>
+                          <th className="px-2.5 py-1.5"></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(capSubTab === 1 ? dmCap1 : dmCap2)
+                          .filter((c) => !qCap || c.ma.toLowerCase().includes(qCap.toLowerCase()) || (c.ghi_chu || '').toLowerCase().includes(qCap.toLowerCase()))
+                          .map((c) => {
+                            const paired = c.thueCount > 0 && c.thucCount > 0;
+                            const unused = c.thueCount === 0 && c.thucCount === 0;
+                            return (
+                              <tr key={c.id} className="border-t border-slate-100 hover:bg-slate-50">
+                                <td className="px-2.5 py-1.5 font-mono font-semibold text-[#0f2a4a]">{c.ma}</td>
+                                <td className="px-2.5 py-1.5 text-slate-500">{c.ghi_chu || '—'}</td>
+                                <td className="px-2.5 py-1.5 text-right tabular-nums">{c.thueCount}</td>
+                                <td className="px-2.5 py-1.5 text-right tabular-nums">{c.thucCount}</td>
+                                <td className="px-2.5 py-1.5">
+                                  {paired ? (
+                                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">✓ Đủ cặp</span>
+                                  ) : unused ? (
+                                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">Chưa dùng</span>
+                                  ) : (
+                                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                                      ⚠ Chỉ có {c.thueCount > 0 ? 'Thuế' : 'Thực'}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="whitespace-nowrap px-2.5 py-1.5 text-right">
+                                  <button onClick={() => setEditCap({ id: c.id, loai: c.loai, ma: c.ma, ghi_chu: c.ghi_chu || '' })} className="mr-2 text-xs font-semibold text-[#1e3a8a] hover:underline">Đổi tên</button>
+                                  <button onClick={() => deleteCapCatalog(c)} className="text-xs text-red-600 hover:underline">Xóa</button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
                 )}
               </div>
@@ -786,41 +1012,186 @@ function Screen() {
         {tab === 'ton' && (
           <div className="space-y-4">
             <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <b className="text-sm text-[#0f2a4a]">Import tồn hàng ngày (định dạng cố định)</b>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <label className="cursor-pointer rounded-lg border border-slate-200 px-4 py-1.5 text-sm font-semibold hover:border-[#1e3a8a]">📥 Import tồn thuế<input type="file" accept=".xlsx,.xls" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) importTon('thue', f); e.target.value = ''; }} /></label>
-                <label className="cursor-pointer rounded-lg border border-slate-200 px-4 py-1.5 text-sm font-semibold hover:border-[#1e3a8a]">📥 Import tồn thực<input type="file" accept=".xlsx,.xls" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) importTon('thuc', f); e.target.value = ''; }} /></label>
-                {tonBusy && <span className="text-xs text-slate-500">Đang xử lý…</span>}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <b className="text-sm text-[#0f2a4a]">Import tồn hàng ngày (2 bước: Kiểm tra đối chiếu Danh mục → Xác nhận lưu)</b>
+                <span className="text-xs text-slate-500">Ngày áp dụng: <b>{fmtD(ngay)}</b></span>
               </div>
-              {tonMsg && <p className="mt-2 text-xs text-slate-600">{tonMsg}</p>}
-              {missing.length > 0 && (
-                <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
-                  <p className="text-xs font-bold text-amber-800">⚠ {missing.length} mã chưa có Mã Tham Chiếu 1 — chọn Mã Tham Chiếu có sẵn hoặc gõ Mã Tham Chiếu mới</p>
-                  <div className="mt-2 max-h-[300px] overflow-auto rounded-lg border border-amber-200 bg-white">
-                    <table className="w-full text-xs">
-                      <thead><tr className="bg-amber-50 text-left"><th className="px-2 py-1">Mã</th><th className="px-2 py-1">Tên</th><th className="px-2 py-1">Mã Tham Chiếu 1</th><th className="px-2 py-1">Mã Tham Chiếu 2</th></tr></thead>
-                      <tbody>{missing.map((m, i) => (
-                        <tr key={i} className="border-t border-slate-100">
-                          <td className="px-2 py-1 font-mono">{m.ma_thue ?? m.ma_thuc}</td><td className="px-2 py-1">{m.ten_thue ?? m.ten_thuc ?? '—'}</td>
-                          <td className="px-2 py-1">
-                            <select value={m.cap1 ?? ''} onChange={(e) => { const v = e.target.value; setMissing((prev) => prev.map((x, idx) => idx === i ? { ...x, cap1: v === '__new' ? '' : v, _newCap1: v === '__new' } : x)); }} className="rounded border border-slate-200 px-2 py-1 text-xs">
-                              <option value="">— chọn —</option>{capList.map((c) => <option key={c} value={c}>{c}</option>)}<option value="__new">+ Gõ Cap mới…</option>
-                            </select>
-                            {m._newCap1 && <input placeholder="Gõ Mã Tham Chiếu 1 mới" value={m.cap1 ?? ''} onChange={(e) => setMissing((prev) => prev.map((x, idx) => idx === i ? { ...x, cap1: e.target.value } : x))} className="mt-1 w-full rounded border border-slate-200 px-2 py-1 text-xs" />}
-                          </td>
-                          <td className="px-2 py-1">
-                            <select value={m.cap2 ?? ''} onChange={(e) => { const v = e.target.value; setMissing((prev) => prev.map((x, idx) => idx === i ? { ...x, cap2: v === '__new' ? '' : v, _newCap2: v === '__new' } : x)); }} className="rounded border border-slate-200 px-2 py-1 text-xs">
-                              <option value="">— không dùng —</option>{capList.map((c) => <option key={c} value={c}>{c}</option>)}<option value="__new">+ Gõ Cap mới…</option>
-                            </select>
-                            {m._newCap2 && <input placeholder="Gõ Mã Tham Chiếu 2 mới" value={m.cap2 ?? ''} onChange={(e) => setMissing((prev) => prev.map((x, idx) => idx === i ? { ...x, cap2: e.target.value } : x))} className="mt-1 w-full rounded border border-slate-200 px-2 py-1 text-xs" />}
-                          </td>
-                        </tr>
-                      ))}</tbody>
-                    </table>
-                  </div>
-                  <div className="mt-2 flex gap-2"><button onClick={saveMissingCaps} className="rounded-lg bg-[#1e3a8a] px-4 py-1.5 text-xs font-semibold text-white">Lưu gán Cap</button><button onClick={() => setMissing([])} className="rounded-lg border border-slate-200 px-4 py-1.5 text-xs">Để sau</button></div>
-                </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <label className={`rounded-lg border border-slate-200 px-4 py-1.5 text-sm font-semibold transition ${tonBusy || tonCommitting ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:border-[#1e3a8a]'}`}>
+                  📥 Import tồn thuế
+                  <input type="file" accept=".xlsx,.xls" disabled={tonBusy || tonCommitting} className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) previewTon('thue', f); e.target.value = ''; }} />
+                </label>
+                <label className={`rounded-lg border border-slate-200 px-4 py-1.5 text-sm font-semibold transition ${tonBusy || tonCommitting ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:border-[#1e3a8a]'}`}>
+                  📥 Import tồn thực
+                  <input type="file" accept=".xlsx,.xls" disabled={tonBusy || tonCommitting} className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) previewTon('thuc', f); e.target.value = ''; }} />
+                </label>
+                {tonBusy && <span className="text-xs font-medium text-[#1e3a8a]">⏳ Đang đọc file & đối chiếu Danh mục…</span>}
+              </div>
+              {tonErr && (
+                <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">❌ {tonErr}</div>
               )}
+              {tonMsg && !tonErr && (
+                <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">{tonMsg}</div>
+              )}
+
+              {tonPreview && (() => {
+                const visibleNeedCap = onlyPosNeedCap ? tonPreview.needCap.filter((x) => x.sl > 0) : tonPreview.needCap;
+                const hiddenZeroCount = tonPreview.needCap.length - tonPreview.needCap.filter((x) => x.sl > 0).length;
+                const assignedNow = Object.values(tonAssigns).filter((v) => String(v.cap1 ?? '').trim()).length;
+                return (
+                  <div className="mt-4 space-y-3 rounded-xl border border-sky-200 bg-sky-50/70 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-bold text-sky-950">
+                          Xem trước {tonPreview.kind === 'thue' ? 'Tồn thuế' : 'Tồn thực'} — CHƯA lưu vào hệ thống
+                        </p>
+                        <p className="mt-0.5 text-xs text-slate-600">
+                          File: <b>{tonFile?.name}</b> · Ngày: <b>{fmtD(tonPreview.ngay)}</b> · Tổng: <b>{tonPreview.soDong}</b> mã
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 text-xs font-semibold">
+                        <span className={`rounded-full px-2.5 py-0.5 ${tonPreview.newCount > 0 ? 'bg-blue-100 text-blue-800' : 'bg-emerald-100 text-emerald-700'}`}>
+                          {tonPreview.newCount > 0 ? `${tonPreview.newCount} mã mới` : '✓ Không có mã mới'}
+                        </span>
+                        <span className={`rounded-full px-2.5 py-0.5 ${tonPreview.missingCapCount > 0 ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-700'}`}>
+                          {tonPreview.missingCapCount > 0 ? `${tonPreview.missingCapCount} mã cũ thiếu Cap 1` : '✓ Đủ Cap 1'}
+                        </span>
+                        {tonPreview.unmatchedCapsTotal > 0 && (
+                          <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-orange-800">
+                            ⚠ {tonPreview.unmatchedCapsTotal} nhóm Cap 1 lẻ cặp {tonPreview.kind === 'thue' ? 'DM Thực' : 'DM Thuế'}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {tonPreview.kind === 'thue' && tonPreview.existingInvoicesCount > 0 && (
+                      <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
+                        ⚠ Ngày {fmtD(tonPreview.ngay)} hiện đang có <b>{tonPreview.existingInvoicesCount}</b> hóa đơn trừ tạm. Xác nhận lưu tồn thuế mới sẽ reset sạch danh sách trừ tạm ngày này.
+                      </div>
+                    )}
+
+                    {tonPreview.needCap.length > 0 && (
+                      <div className="rounded-lg border border-amber-200 bg-white p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-xs font-bold text-amber-900">
+                            ⚠ {tonPreview.needCap.length} mã trong file chưa có Mã Tham Chiếu 1 ({assignedNow} đã chọn gán)
+                          </p>
+                          {hiddenZeroCount > 0 && (
+                            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-600">
+                              <input type="checkbox" checked={onlyPosNeedCap} onChange={(e) => setOnlyPosNeedCap(e.target.checked)} className="rounded" />
+                              Chỉ hiện mã có SL tồn &gt; 0 (ẩn {hiddenZeroCount} mã SL = 0)
+                            </label>
+                          )}
+                        </div>
+                        {visibleNeedCap.length === 0 ? (
+                          <p className="mt-2 text-xs text-slate-500">Tất cả mã có SL tồn &gt; 0 đều đã có Mã Tham Chiếu 1. Bỏ tick bên trên nếu muốn xem {hiddenZeroCount} mã tồn = 0.</p>
+                        ) : (
+                          <div className="mt-2 max-h-[300px] overflow-auto rounded-lg border border-slate-200">
+                            <table className="w-full text-xs">
+                              <thead>
+                                <tr className="bg-amber-50 text-left text-slate-700">
+                                  <th className="px-2 py-1.5">Loại</th>
+                                  <th className="px-2 py-1.5">Mã</th>
+                                  <th className="px-2 py-1.5">Tên</th>
+                                  <th className="px-2 py-1.5 text-right">SL tồn</th>
+                                  <th className="px-2 py-1.5">Mã Tham Chiếu 1</th>
+                                  <th className="px-2 py-1.5">Mã Tham Chiếu 2</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {visibleNeedCap.map((m) => {
+                                  const cur = tonAssigns[m.ma] ?? { cap1: '', cap2: '' };
+                                  return (
+                                    <tr key={m.ma} className="border-t border-slate-100">
+                                      <td className="whitespace-nowrap px-2 py-1">
+                                        {m.isNew
+                                          ? <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-800">Mới</span>
+                                          : <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">Thiếu Cap</span>}
+                                      </td>
+                                      <td className="whitespace-nowrap px-2 py-1 font-mono font-medium">{m.ma}</td>
+                                      <td className="max-w-[220px] truncate px-2 py-1 text-slate-600" title={m.ten}>{m.ten || '—'}</td>
+                                      <td className="whitespace-nowrap px-2 py-1 text-right font-semibold tabular-nums">{fmt(m.sl)}</td>
+                                      <td className="px-2 py-1">
+                                        <CapCombobox
+                                          options={cap1Options}
+                                          value={cur.cap1}
+                                          onChange={(v) => setTonAssigns((prev) => ({ ...prev, [m.ma]: { ...(prev[m.ma] ?? { cap1: '', cap2: '' }), cap1: v } }))}
+                                          onCreateNew={(v) => quickCreateCap(1, v)}
+                                          placeholder="Gõ tìm/tạo Cap 1…"
+                                          className="w-[180px]"
+                                        />
+                                      </td>
+                                      <td className="px-2 py-1">
+                                        <CapCombobox
+                                          options={cap2Options}
+                                          value={cur.cap2}
+                                          onChange={(v) => setTonAssigns((prev) => ({ ...prev, [m.ma]: { ...(prev[m.ma] ?? { cap1: '', cap2: '' }), cap2: v } }))}
+                                          onCreateNew={(v) => quickCreateCap(2, v)}
+                                          placeholder="Gõ tìm/tạo Cap 2…"
+                                          className="w-[160px]"
+                                        />
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {tonPreview.unmatchedCaps.length > 0 && (
+                      <details className="rounded-lg border border-orange-200 bg-orange-50/70 px-3 py-2 text-xs text-orange-900">
+                        <summary className="cursor-pointer font-semibold">
+                          ⚠ {tonPreview.unmatchedCapsTotal} nhóm Mã Tham Chiếu 1 trong file chưa có cặp bên {tonPreview.kind === 'thue' ? 'DM Thực' : 'DM Thuế'} (bấm xem chi tiết)
+                        </summary>
+                        <div className="mt-2 max-h-[180px] overflow-auto rounded border border-orange-200 bg-white">
+                          <table className="w-full text-xs">
+                            <thead>
+                              <tr className="bg-orange-50 text-left text-orange-900">
+                                <th className="px-2 py-1">Mã Tham Chiếu 1</th>
+                                <th className="px-2 py-1">Mã đại diện</th>
+                                <th className="px-2 py-1 text-right">Số mã</th>
+                                <th className="px-2 py-1 text-right">Tổng SL tồn</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {tonPreview.unmatchedCaps.map((u) => (
+                                <tr key={u.cap1} className="border-t border-slate-100 text-slate-700">
+                                  <td className="px-2 py-1 font-mono font-semibold">{u.cap1}</td>
+                                  <td className="px-2 py-1 font-mono">{u.sampleMa}</td>
+                                  <td className="px-2 py-1 text-right tabular-nums">{u.count}</td>
+                                  <td className="px-2 py-1 text-right font-semibold tabular-nums">{fmt(u.totalSl)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </details>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        onClick={commitTon}
+                        disabled={tonCommitting}
+                        className="rounded-lg bg-emerald-600 px-5 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:cursor-wait disabled:opacity-60"
+                      >
+                        {tonCommitting
+                          ? '⏳ Đang lưu tồn & cập nhật Danh mục…'
+                          : `✓ Xác nhận lưu ${tonPreview.soDong} dòng${assignedNow > 0 ? ` + gán ${assignedNow} Cap` : ''}`}
+                      </button>
+                      <button
+                        onClick={() => { setTonPreview(null); setTonFile(null); setTonAssigns({}); setTonErr(''); }}
+                        disabled={tonCommitting}
+                        className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        Hủy
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="rounded-xl border border-slate-200 bg-white p-3">
