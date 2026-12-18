@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { RequireAuth, useAuth } from '@/components/RequireAuth';
 import { AppSidebar } from '@/components/AppSidebar';
 import { supabase } from '@/lib/supabase/client';
@@ -103,6 +103,7 @@ function Screen() {
   const [khachOpen, setKhachOpen] = useState(false);
   const [khachDebt, setKhachDebt] = useState<null | { con_thieu: number | null; den: string; moc: string; du_lieu_den: string }>(null);
   const [selectedRow, setSelectedRow] = useState<number | null>(null);
+  const goiyHistoryRef = useRef<string[]>([]);
 
   const [thucPerMa, setThucPerMa] = useState<Record<string, number>>({});
 
@@ -297,8 +298,9 @@ function Screen() {
   }, [ngay]);
   useEffect(() => { if (tab === 'ls') loadLs(); }, [tab]);
 
-  // đổi khách thì xóa data khách cũ để không gợi ý nhầm
-  useEffect(() => { setKhachRows([]); setKhachDebt(null); }, [khach]);
+  // đổi khách hoặc đổi tổng tiền thì xóa lịch sử gợi ý cũ
+  useEffect(() => { setKhachRows([]); setKhachDebt(null); goiyHistoryRef.current = []; }, [khach]);
+  useEffect(() => { goiyHistoryRef.current = []; }, [tongVAT]);
 
   // Khach detail: lay tu sales_rows (Bao cao ban hang) + 4 cot ton
   async function xemKhach() {
@@ -595,14 +597,30 @@ function Screen() {
     const top = shuffleWithSeed(poolBase.slice(0, topN), seed);
     let pool: any[] = [...top, ...poolBase.slice(topN)];
     let khachFallbackNote = '';
+    const buildKhachPool = () => {
+      const seenMa = new Set<string>();
+      const out: any[] = [];
+      for (const r of khachRows) {
+        if (!r.ma_thue || seenMa.has(r.ma_thue)) continue;
+        seenMa.add(r.ma_thue);
+        const dm = dmThue.find((d) => d.ma_thue === r.ma_thue);
+        const gia = dm?.gia_chua_vat ?? 150000;
+        const vat = dm?.vat ?? 10;
+        const t = getThua(r.ma_thue);
+        if (t !== 999999 && t > 0 && Number(gia) > 0) {
+          out.push({ ma_thue: r.ma_thue, ten_thue: r.ten_thue, gia_chua_vat: gia, vat });
+        }
+        if (out.length >= 10) break;
+      }
+      return out;
+    };
+    const khachPoolBase = forKhach && khachRows.length ? buildKhachPool() : [];
     if (forKhach && khachRows.length) {
-      const rawKhachPool = khachRows.slice(0, 10).map((r) => ({ ma_thue: r.ma_thue, ten_thue: r.ten_thue, gia_chua_vat: dmThue.find((d) => d.ma_thue === r.ma_thue)?.gia_chua_vat ?? 150000, vat: dmThue.find((d) => d.ma_thue === r.ma_thue)?.vat ?? 10 }));
-      const khachPool = rawKhachPool.filter((x: any) => { const t = getThua(x.ma_thue); return t !== 999999 && t > 0 && Number(x.gia_chua_vat) > 0; });
-      if (!khachPool.length) {
+      if (!khachPoolBase.length) {
         khachFallbackNote = ' (các mã khách từng mua đã hết thừa nên gợi ý từ mã còn thừa)';
       }
-      const other = pool.filter((p) => !khachPool.some((k) => k.ma_thue === p.ma_thue));
-      pool = [...khachPool as any, ...other] as any;
+      const other = pool.filter((p) => !khachPoolBase.some((k) => k.ma_thue === p.ma_thue));
+      pool = [...khachPoolBase, ...other] as any;
     }
 
     // helper: sắp xếp trial theo giá đã VAT giảm dần (cao -> thấp), giữ chốt ở trên nếu có
@@ -616,47 +634,58 @@ function Screen() {
       return [...locked, ...free];
     }
 
-    if (!variant) {
-      const { trial: raw, diff } = buildTrial(pool, inv, khachRows);
-      const trial = sortByGiaDesc(raw);
-      updateInv(trial);
-      setGoiyMsg((diff <= 10000 ? `Đã gợi ý — lệch ${diff.toLocaleString('vi-VN')}đ ✓` : `Đã gợi ý — lệch ${diff.toLocaleString('vi-VN')}đ, bấm Sửa giá dòng cuối để khớp 100%`) + khachFallbackNote);
-      return;
-    }
-
-    // variant: thử nhiều pool khác nhau, ưu tiên đổi sang bộ mã khác với bảng hiện tại, chọn lệch nhỏ nhất (≤10k dừng sớm)
     const trialSig = (rows: typeof inv) =>
       rows.filter((r) => r.ma).map((r) => `${r.ma}:${parseDot(r.sl)}`).sort().join('|');
     const maSetSig = (rows: typeof inv) =>
       rows.filter((r) => r.ma).map((r) => r.ma).sort().join('|');
 
+    if (!variant) {
+      const { trial: raw, diff } = buildTrial(pool, inv, khachRows);
+      const trial = sortByGiaDesc(raw);
+      const mSig = maSetSig(trial);
+      if (mSig) goiyHistoryRef.current = [mSig];
+      updateInv(trial);
+      setGoiyMsg((diff <= 10000 ? `Đã gợi ý — lệch ${diff.toLocaleString('vi-VN')}đ ✓` : `Đã gợi ý — lệch ${diff.toLocaleString('vi-VN')}đ, bấm Sửa giá dòng cuối để khớp 100%`) + khachFallbackNote);
+      return;
+    }
+
+    // variant: thử nhiều pool khác nhau, ưu tiên đổi sang bộ mã chưa gợi ý gần đây, chọn lệch nhỏ nhất (≤10k dừng sớm)
     const currentSig = trialSig(inv);
     const currentMaSig = maSetSig(inv);
     const prevFreeMas = new Set(inv.filter((r) => r.ma && !r.lk.ma).map((r) => r.ma));
+    if (currentMaSig && !goiyHistoryRef.current.includes(currentMaSig)) {
+      goiyHistoryRef.current = [...goiyHistoryRef.current.slice(-14), currentMaSig];
+    }
+    const seenMaSigs = new Set(goiyHistoryRef.current);
 
     const baseForVariant = inv.map((r) => ({ ...r, lk: { ...r.lk } }));
-    // xóa mã chưa chốt để bốc lại (nhả luôn lk.gia / lk.sl trên dòng chưa chốt mã để tránh kẹt giá 0đ)
+    // xóa mã chưa chốt để bốc lại (nhả lk.gia để tránh kẹt giá 0đ sau "Sửa giá dòng chọn", nhưng giữ SL nếu user đã chốt SL)
     for (let i = 0; i < baseForVariant.length; i++) {
       if (!baseForVariant[i].lk.ma) {
+        const keepSl = baseForVariant[i].lk.sl;
         baseForVariant[i].ma = '';
         baseForVariant[i].ten = '';
         baseForVariant[i].giaChua = '';
         baseForVariant[i].giaDa = '';
-        baseForVariant[i].sl = '';
-        baseForVariant[i].lk = { ma: false, sl: false, gia: false };
+        if (!keepSl) baseForVariant[i].sl = '';
+        baseForVariant[i].lk = { ma: false, sl: keepSl, gia: false };
       }
     }
 
-    const allLockedMa = baseForVariant.length > 0 && baseForVariant.every((r) => r.lk.ma);
-    if (allLockedMa && currentSig) {
-      setGoiyMsg('Tất cả các dòng đều đang chốt mã — nhấn ↺ bên cạnh mã để mở chốt nếu muốn gợi ý phương án khác');
+    const allLockedBoth = baseForVariant.length > 0 && baseForVariant.every((r) => r.lk.ma && r.lk.sl);
+    if (allLockedBoth && currentSig) {
+      setGoiyMsg('Tất cả các dòng đều đang chốt cả mã và SL — nhấn ↺ để mở chốt nếu muốn gợi ý lại');
       return;
     }
 
-    let bestDiffMa: { trial: typeof inv; diff: number } | null = null;
-    let bestDiffAny: { trial: typeof inv; diff: number } | null = null;
+    const allLockedMaOnly = baseForVariant.length > 0 && baseForVariant.every((r) => r.lk.ma);
 
-    for (let attempt = 0; attempt < 24; attempt++) {
+    let bestUnseenMa: { trial: typeof inv; diff: number; mSig: string } | null = null;
+    let bestDiffMa: { trial: typeof inv; diff: number; mSig: string } | null = null;
+    let bestDiffAny: { trial: typeof inv; diff: number; mSig: string } | null = null;
+
+    const maxAttempts = allLockedMaOnly ? 1 : 24;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const shuffled = shuffleWithSeed(poolBase, seed * 31 + 7 + attempt * 13);
       const preferFresh = attempt < 12 && prevFreeMas.size > 0;
       const freshOther = preferFresh ? shuffled.filter((x: any) => !prevFreeMas.has(x.ma_thue)) : shuffled;
@@ -664,17 +693,7 @@ function Screen() {
       let p: any[] = [...freshOther, ...usedOther];
 
       if (forKhach && khachRows.length) {
-        const kpRaw = khachRows.slice(0, 10).map((r) => ({
-          ma_thue: r.ma_thue,
-          ten_thue: r.ten_thue,
-          gia_chua_vat: dmThue.find((d) => d.ma_thue === r.ma_thue)?.gia_chua_vat ?? 150000,
-          vat: dmThue.find((d) => d.ma_thue === r.ma_thue)?.vat ?? 10,
-        }));
-        const kp = kpRaw.filter((x: any) => {
-          const t = getThua(x.ma_thue);
-          return t !== 999999 && t > 0 && Number(x.gia_chua_vat) > 0;
-        });
-        const kpShuffled = shuffleWithSeed(kp as any, seed * 17 + 3 + attempt * 5) as any[];
+        const kpShuffled = shuffleWithSeed(khachPoolBase as any, seed * 17 + 3 + attempt * 5) as any[];
         const kpFresh = preferFresh ? kpShuffled.filter((k: any) => !prevFreeMas.has(k.ma_thue)) : kpShuffled;
         const kpUsed = preferFresh ? kpShuffled.filter((k: any) => prevFreeMas.has(k.ma_thue)) : [];
         const kpOrdered = [...kpFresh, ...kpUsed];
@@ -695,16 +714,28 @@ function Screen() {
       const mSig = maSetSig(trial);
 
       if (mSig && mSig !== currentMaSig) {
-        if (!bestDiffMa || diff < bestDiffMa.diff) bestDiffMa = { trial, diff };
-        if (diff <= 10000) break;
+        if (!seenMaSigs.has(mSig)) {
+          if (!bestUnseenMa || diff < bestUnseenMa.diff) bestUnseenMa = { trial, diff, mSig };
+          if (diff <= 10000) break;
+        } else if (!bestDiffMa || diff < bestDiffMa.diff) {
+          bestDiffMa = { trial, diff, mSig };
+        }
       } else if (sig && sig !== currentSig) {
-        if (!bestDiffAny || diff < bestDiffAny.diff) bestDiffAny = { trial, diff };
+        if (!bestDiffAny || diff < bestDiffAny.diff) bestDiffAny = { trial, diff, mSig };
       }
     }
 
-    const chosen = bestDiffMa ?? bestDiffAny;
+    const chosen = bestUnseenMa ?? bestDiffMa ?? bestDiffAny;
     if (chosen) {
-      const prefix = currentSig ? 'Đã gợi ý phương án khác' : 'Đã gợi ý';
+      if (chosen.mSig) {
+        if (bestUnseenMa) {
+          goiyHistoryRef.current = [...goiyHistoryRef.current.slice(-14), chosen.mSig];
+        } else if (bestDiffMa) {
+          // Đã quay vòng hết các phương án mới -> reset lịch sử bắt đầu vòng mới
+          goiyHistoryRef.current = [currentMaSig, chosen.mSig].filter(Boolean);
+        }
+      }
+      const prefix = !currentSig || allLockedMaOnly ? 'Đã gợi ý' : 'Đã gợi ý phương án khác';
       updateInv(chosen.trial);
       setGoiyMsg(
         (chosen.diff <= 10000
@@ -712,6 +743,8 @@ function Screen() {
           : `${prefix} — lệch ${chosen.diff.toLocaleString('vi-VN')}đ, bấm Sửa giá dòng cuối để khớp 100%`) +
           khachFallbackNote,
       );
+    } else if (allLockedMaOnly) {
+      setGoiyMsg('Tất cả các dòng đều đang chốt mã (SL đã tối ưu theo mục tiêu) — nhấn ↺ bên cạnh mã nếu muốn đổi mã khác');
     } else {
       setGoiyMsg('Không còn phương án khác (số mã còn thừa quá ít hoặc các dòng đã chốt mã)' + khachFallbackNote);
     }
@@ -1474,7 +1507,7 @@ function Screen() {
                   {opt === 3 ? <button onClick={() => doGoiY(true, true)} className="rounded-lg bg-[#1e3a8a] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1e40af]">✨ Gợi ý hóa đơn cho khách này</button>
                     : <button onClick={() => { const hasData = inv.some(r => r.ma); doGoiY(false, hasData); }} className="rounded-lg bg-[#1e3a8a] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1e40af]">✨ Gợi ý</button>}
                   <button onClick={suaGiaCuoi} className="rounded-lg border border-slate-200 px-4 py-1.5 text-xs font-semibold hover:border-[#1e3a8a]">Sửa giá dòng chọn cho khớp 100%</button>
-                  <button onClick={() => { updateInv([{ ma: '', ten: '', sl: '', giaChua: '', vat: 10, giaDa: '', lk: { ma: false, sl: false, gia: false } }, { ma: '', ten: '', sl: '', giaChua: '', vat: 10, giaDa: '', lk: { ma: false, sl: false, gia: false } }, { ma: '', ten: '', sl: '', giaChua: '', vat: 10, giaDa: '', lk: { ma: false, sl: false, gia: false } }]); setMaQuery({}); setMaOpen(null); setGoiyMsg(''); setGoiySeed(0); }} className="rounded-lg border border-slate-200 px-4 py-1.5 text-xs font-semibold">↺ Làm mới</button>
+                  <button onClick={() => { updateInv([{ ma: '', ten: '', sl: '', giaChua: '', vat: 10, giaDa: '', lk: { ma: false, sl: false, gia: false } }, { ma: '', ten: '', sl: '', giaChua: '', vat: 10, giaDa: '', lk: { ma: false, sl: false, gia: false } }, { ma: '', ten: '', sl: '', giaChua: '', vat: 10, giaDa: '', lk: { ma: false, sl: false, gia: false } }]); setMaQuery({}); setMaOpen(null); setGoiyMsg(''); setGoiyErr(''); setGoiySeed(0); goiyHistoryRef.current = []; }} className="rounded-lg border border-slate-200 px-4 py-1.5 text-xs font-semibold">↺ Làm mới</button>
                 </div>
                 {tonNgay !== ngay && (
                   <span className="rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-800 ring-1 ring-amber-200">
