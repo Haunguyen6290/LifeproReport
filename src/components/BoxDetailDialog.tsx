@@ -393,17 +393,39 @@ export function BoxDetailDialog({ boxId, onClose, onUpdated }: Props) {
                     <div><span className="text-slate-600">Model:</span> <span className="font-medium">{box.device_model}</span></div>
                     <div><span className="text-slate-600">Nhà SX:</span> {box.device_manufacturer}</div>
                     <div><span className="text-slate-600">Android:</span> {box.android_version} {box.android_sdk_int ? `(SDK ${box.android_sdk_int})` : ''}</div>
-                    <div><span className="text-slate-600">App:</span> {box.app_version_name} (build {box.app_version_code})</div>
+                    {(() => {
+                      const raw = String(box.app_version_name ?? '').trim();
+                      const isMvRaw = /^mvtube/i.test(raw);
+                      const svVer = String(box.metadata?.smartvoice_version ?? '').trim().replace(/^v/i, '') || (!isMvRaw && raw ? raw.replace(/^v/i, '').trim() : '');
+                      const mvVer = String(box.metadata?.mvtube_version ?? '').trim().replace(/^v/i, '') || (isMvRaw ? raw.replace(/^mvtube\s*v?/i, '').trim() : '');
+                      const svBuild = box.metadata?.smartvoice_build ?? (!isMvRaw ? box.app_version_code : null);
+                      const mvBuild = box.metadata?.mvtube_build ?? (isMvRaw ? box.app_version_code : null);
+                      return (
+                        <>
+                          {svVer && (
+                            <div>
+                              <span className="text-slate-600">SmartVOICE:</span>{' '}
+                              <span className="font-medium">v{svVer}</span>
+                              {svBuild ? <span className="text-slate-500"> (build {svBuild})</span> : null}
+                            </div>
+                          )}
+                          {mvVer && (
+                            <div>
+                              <span className="text-slate-600">MVtube:</span>{' '}
+                              <span className="font-medium">v{mvVer}</span>
+                              {mvBuild ? <span className="text-slate-500"> (build {mvBuild})</span> : null}
+                            </div>
+                          )}
+                          {!svVer && !mvVer && (
+                            <div><span className="text-slate-600">App:</span> {box.app_version_name || '—'}</div>
+                          )}
+                        </>
+                      );
+                    })()}
                     {(box.metadata?.bluetooth_name || box.metadata?.device_name) && (
                       <div>
                         <span className="text-slate-600">Bluetooth:</span>{' '}
                         <span className="font-medium">{box.metadata.bluetooth_name || box.metadata.device_name}</span>
-                      </div>
-                    )}
-                    {box.metadata?.mvtube_version && (
-                      <div>
-                        <span className="text-slate-600">MVtube:</span>{' '}
-                        v{String(box.metadata.mvtube_version).trim().replace(/^v/i, '')}
                       </div>
                     )}
                   </div>

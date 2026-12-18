@@ -37,6 +37,16 @@ const fmt = (n: number) => n.toLocaleString('vi-VN');
 const fmtDate = (d: string) => new Date(d).toLocaleString('vi-VN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 const isPausedStatus = (s?: string | null) => s === 'inactive' || s === 'returned' || s === 'defective';
 
+function getBoxAppVersions(box: { app_version_name?: string | null; metadata?: any }): { sv: string; mv: string } {
+  const raw = String(box.app_version_name ?? '').trim();
+  const isMvRaw = /^mvtube/i.test(raw);
+  const mvMeta = String(box.metadata?.mvtube_version ?? '').trim().replace(/^v/i, '');
+  const svMeta = String(box.metadata?.smartvoice_version ?? '').trim().replace(/^v/i, '');
+  const mv = mvMeta || (isMvRaw ? raw.replace(/^mvtube\s*v?/i, '').trim() : '');
+  const sv = svMeta || (!isMvRaw && raw ? raw.replace(/^v/i, '').trim() : '');
+  return { sv, mv };
+}
+
 function BoxList() {
   const [boxes, setBoxes] = useState<Box[]>([]);
   const [stats, setStats] = useState<Stats | null>(null);
@@ -164,7 +174,26 @@ function BoxList() {
                   <td className="whitespace-nowrap px-3 py-2 font-medium">{box.device_model}</td>
                   <td className="whitespace-nowrap px-3 py-2 text-slate-600">{box.device_manufacturer}</td>
                   <td className="whitespace-nowrap px-3 py-2 text-slate-600">{box.android_version}</td>
-                  <td className="whitespace-nowrap px-3 py-2 text-slate-600">{box.app_version_name}</td>
+                  <td className="whitespace-nowrap px-3 py-2 text-slate-600">
+                    {(() => {
+                      const { sv, mv } = getBoxAppVersions(box);
+                      if (!sv && !mv) return '—';
+                      return (
+                        <div className="flex flex-col items-start gap-1">
+                          {sv && (
+                            <span className="inline-flex items-center rounded bg-blue-50 px-1.5 py-0.5 text-[11px] font-semibold text-blue-700 ring-1 ring-blue-200/80">
+                              SV {sv}
+                            </span>
+                          )}
+                          {mv && (
+                            <span className="inline-flex items-center rounded bg-purple-50 px-1.5 py-0.5 text-[11px] font-semibold text-purple-700 ring-1 ring-purple-200/80">
+                              MV {mv}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </td>
                   <td className="px-3 py-2 font-mono text-xs text-slate-600">{box.serial_number || '—'}</td>
                   <td className="whitespace-nowrap px-3 py-2 text-xs text-slate-600">{fmtDate(box.first_seen_at)}</td>
                   <td className="whitespace-nowrap px-3 py-2 text-xs text-slate-600">{fmtDate(box.last_seen_at)}</td>
