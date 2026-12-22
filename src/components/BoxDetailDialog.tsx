@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase/client';
-import { parseBoxLocation, type ParsedBoxLocation } from '@/lib/box-location';
+import { extractDualAppLocations, type ParsedBoxLocation } from '@/lib/box-location';
 import { useAuth } from './RequireAuth';
 
 type Box = {
@@ -455,37 +455,26 @@ export function BoxDetailDialog({ boxId, onClose, onUpdated }: Props) {
                 </div>
               </div>
 
-              {/* Khu vực & Định vị kích hoạt */}
+              {/* Khu vực & Định vị kích hoạt — tách riêng SmartVOICE (GPS) và MVtube (IP) */}
               {(() => {
-                const firstLoc = parseBoxLocation(box.metadata?.first_location);
-                const lastLoc = parseBoxLocation(box.metadata?.last_location);
-                const renderLocCard = (title: string, loc: ParsedBoxLocation | null) => (
-                  <div className="rounded-md border border-slate-200 bg-white p-3 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">{title}</span>
-                      {loc && (
-                        <span
-                          className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                            loc.source === 'gps'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : loc.source === 'ip'
-                                ? 'bg-sky-100 text-sky-800'
-                                : 'bg-slate-100 text-slate-700'
-                          }`}
-                        >
-                          {loc.sourceLabel}
-                        </span>
-                      )}
-                    </div>
+                const dualLoc = extractDualAppLocations(box.metadata);
+
+                const renderLocSlot = (
+                  slotTitle: string,
+                  loc: ParsedBoxLocation | null,
+                  accent: 'sv' | 'mv',
+                ) => (
+                  <div className="rounded-md border border-slate-200/80 bg-white p-2.5 space-y-1.5">
+                    <div className="text-[11px] font-semibold text-slate-500">{slotTitle}</div>
                     {loc ? (
-                      <div className="space-y-1.5 text-sm">
+                      <div className="space-y-1 text-sm">
                         <div className="font-medium text-slate-900">{loc.label}</div>
                         {loc.at && (
-                          <div className="text-xs text-slate-500">Ghi nhận: {fmtDate(loc.at)}</div>
+                          <div className="text-[11px] text-slate-500">Ghi nhận: {fmtDate(loc.at)}</div>
                         )}
                         {loc.lat !== null && loc.lng !== null && (
                           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                            <code className="text-xs bg-slate-100 px-2 py-0.5 rounded text-slate-700">
+                            <code className="text-[11px] bg-slate-100 px-1.5 py-0.5 rounded text-slate-700">
                               {loc.lat.toFixed(6)}, {loc.lng.toFixed(6)}
                             </code>
                             {loc.mapsUrl && (
@@ -494,16 +483,16 @@ export function BoxDetailDialog({ boxId, onClose, onUpdated }: Props) {
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
-                                  loc.source === 'gps'
+                                  accent === 'sv'
                                     ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                                    : 'border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
+                                    : 'border border-purple-200 bg-purple-50 text-purple-700 hover:bg-purple-100'
                                 }`}
                               >
                                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                   <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
                                   <circle cx="12" cy="10" r="3" />
                                 </svg>
-                                Mở Google Maps
+                                {accent === 'sv' ? 'Mở Google Maps (GPS)' : 'Xem khu vực (Maps)'}
                               </a>
                             )}
                           </div>
@@ -517,22 +506,55 @@ export function BoxDetailDialog({ boxId, onClose, onUpdated }: Props) {
 
                 return (
                   <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="font-medium text-[#0f2a4a]">Khu vực & Định vị kích hoạt</h3>
-                      <span className="text-[11px] text-slate-500">
-                        SmartVOICE (GPS) · MVtube (IP ước lượng)
-                      </span>
+                    <h3 className="font-medium text-[#0f2a4a]">Khu vực & Định vị kích hoạt</h3>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {/* SmartVOICE — GPS */}
+                      <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-900">
+                            <span className="rounded bg-blue-600 px-1.5 py-0.5 text-[10px] font-bold text-white">SV</span>
+                            SmartVOICE
+                          </span>
+                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
+                            Định vị GPS
+                          </span>
+                        </div>
+                        {dualLoc.smartvoice.first || dualLoc.smartvoice.last ? (
+                          <div className="space-y-2">
+                            {renderLocSlot('Lần đầu / kích hoạt', dualLoc.smartvoice.first, 'sv')}
+                            {renderLocSlot('Gần nhất', dualLoc.smartvoice.last, 'sv')}
+                          </div>
+                        ) : (
+                          <div className="rounded-md border border-dashed border-blue-200 bg-white/70 px-3 py-3 text-xs text-slate-500 italic">
+                            Chưa có dữ liệu định vị GPS từ SmartVOICE
+                          </div>
+                        )}
+                      </div>
+
+                      {/* MVtube — IP */}
+                      <div className="rounded-lg border border-purple-200 bg-purple-50/50 p-3 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-purple-900">
+                            <span className="rounded bg-purple-600 px-1.5 py-0.5 text-[10px] font-bold text-white">MV</span>
+                            MVtube
+                          </span>
+                          <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-medium text-sky-800">
+                            Ước lượng theo IP
+                          </span>
+                        </div>
+                        {dualLoc.mvtube.first || dualLoc.mvtube.last ? (
+                          <div className="space-y-2">
+                            {renderLocSlot('Lần đầu / kích hoạt', dualLoc.mvtube.first, 'mv')}
+                            {renderLocSlot('Gần nhất', dualLoc.mvtube.last, 'mv')}
+                          </div>
+                        ) : (
+                          <div className="rounded-md border border-dashed border-purple-200 bg-white/70 px-3 py-3 text-xs text-slate-500 italic">
+                            Chưa có dữ liệu khu vực (IP) từ MVtube
+                          </div>
+                        )}
+                      </div>
                     </div>
-                    {firstLoc || lastLoc ? (
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        {renderLocCard('Khu vực kích hoạt / lần đầu', firstLoc)}
-                        {renderLocCard('Khu vực hoạt động gần nhất', lastLoc)}
-                      </div>
-                    ) : (
-                      <div className="text-sm text-slate-500 italic">
-                        Chưa có dữ liệu định vị (sẽ tự cập nhật khi SmartVOICE hoặc MVtube gửi vị trí lên)
-                      </div>
-                    )}
                   </div>
                 );
               })()}

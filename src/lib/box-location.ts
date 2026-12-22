@@ -22,6 +22,17 @@ export type ParsedBoxLocation = {
   mapsUrl: string | null;
 };
 
+export type DualAppLocations = {
+  smartvoice: {
+    first: ParsedBoxLocation | null;
+    last: ParsedBoxLocation | null;
+  };
+  mvtube: {
+    first: ParsedBoxLocation | null;
+    last: ParsedBoxLocation | null;
+  };
+};
+
 export function buildGoogleMapsUrl(lat: number, lng: number): string {
   return `https://www.google.com/maps?q=${encodeURIComponent(`${lat},${lng}`)}`;
 }
@@ -75,5 +86,46 @@ export function parseBoxLocation(raw: unknown): ParsedBoxLocation | null {
     source,
     sourceLabel,
     mapsUrl: hasCoords ? buildGoogleMapsUrl(lat!, lng!) : null,
+  };
+}
+
+function belongsToApp(raw: unknown, loc: ParsedBoxLocation | null, target: 'smartvoice' | 'mvtube'): boolean {
+  if (!loc) return false;
+  const appField =
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? String((raw as RawBoxLocation).app ?? '').trim().toLowerCase()
+      : '';
+  if (appField) {
+    return target === 'smartvoice' ? appField.includes('smartvoice') || appField === 'sv' : appField.includes('mvtube') || appField === 'mv';
+  }
+  // Phân loại theo source: SmartVOICE dùng GPS, MVtube dùng IP
+  return target === 'smartvoice' ? loc.source === 'gps' : loc.source === 'ip';
+}
+
+export function extractDualAppLocations(metadata: Record<string, unknown> | null | undefined): DualAppLocations {
+  const m = metadata && typeof metadata === 'object' ? metadata : {};
+
+  const sharedFirstRaw = m.first_location;
+  const sharedLastRaw = m.last_location;
+  const sharedFirst = parseBoxLocation(sharedFirstRaw);
+  const sharedLast = parseBoxLocation(sharedLastRaw);
+
+  const svFirst =
+    parseBoxLocation(m.smartvoice_first_location ?? m.sv_first_location ?? m.gps_first_location) ??
+    (belongsToApp(sharedFirstRaw, sharedFirst, 'smartvoice') ? sharedFirst : null);
+  const svLast =
+    parseBoxLocation(m.smartvoice_last_location ?? m.sv_last_location ?? m.gps_location ?? m.gps_last_location) ??
+    (belongsToApp(sharedLastRaw, sharedLast, 'smartvoice') ? sharedLast : null);
+
+  const mvFirst =
+    parseBoxLocation(m.mvtube_first_location ?? m.mv_first_location) ??
+    (belongsToApp(sharedFirstRaw, sharedFirst, 'mvtube') ? sharedFirst : null);
+  const mvLast =
+    parseBoxLocation(m.mvtube_last_location ?? m.mv_last_location) ??
+    (belongsToApp(sharedLastRaw, sharedLast, 'mvtube') ? sharedLast : null);
+
+  return {
+    smartvoice: { first: svFirst, last: svLast },
+    mvtube: { first: mvFirst, last: mvLast },
   };
 }

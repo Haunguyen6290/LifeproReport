@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildGoogleMapsUrl, parseBoxLocation } from '@/lib/box-location';
+import { buildGoogleMapsUrl, extractDualAppLocations, parseBoxLocation } from '@/lib/box-location';
 
 describe('box-location helpers', () => {
   it('parses live IP location payload from boxes.metadata', () => {
@@ -53,5 +53,36 @@ describe('box-location helpers', () => {
 
     expect(parseBoxLocation(null)).toBeNull();
     expect(parseBoxLocation({})).toBeNull();
+  });
+
+  it('separates MVtube (IP) and SmartVOICE (GPS) locations cleanly', () => {
+    const dual = extractDualAppLocations({
+      first_location: {
+        at: '2026-12-22T02:35:02Z',
+        lat: 21.0244665,
+        lng: 105.8411667,
+        label: 'Hanoi',
+        source: 'ip',
+      },
+      last_location: {
+        at: '2026-12-22T08:51:28Z',
+        lat: 21.0836552,
+        lng: 106.5138115,
+        label: 'Phuong Dong Trieu, Quang Ninh',
+        source: 'ip',
+      },
+    });
+
+    expect(dual.mvtube.first?.label).toBe('Hanoi');
+    expect(dual.mvtube.last?.label).toBe('Phuong Dong Trieu, Quang Ninh');
+    expect(dual.smartvoice.first).toBeNull();
+    expect(dual.smartvoice.last).toBeNull();
+
+    const both = extractDualAppLocations({
+      smartvoice_first_location: { lat: 21.0285, lng: 105.8048, label: 'Cầu Giấy, Hà Nội', source: 'gps' },
+      mvtube_last_location: { lat: 21.3089, lng: 105.6048, label: 'Vinh Yen, Tinh Phu Tho', source: 'ip' },
+    });
+    expect(both.smartvoice.first?.source).toBe('gps');
+    expect(both.mvtube.last?.source).toBe('ip');
   });
 });
