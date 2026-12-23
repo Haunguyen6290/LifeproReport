@@ -1,12 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { checkInvoicePerm, fetchAllRows, getInvoiceAdmin, isValidIsoDate, todayVN } from '@/lib/ho-tro-xuat-hoa-don/server';
+import { checkInvoicePerm, fetchAllRows, getInvoiceAdmin, isValidIsoDate, parseKho, todayVN } from '@/lib/ho-tro-xuat-hoa-don/server';
 import { parseDot } from '@/lib/ho-tro-xuat-hoa-don/calc';
 
 export async function GET(req: NextRequest) {
   const perm = await checkInvoicePerm(req);
   if (!perm.ok) return NextResponse.json({ error: 'Không có quyền' }, { status: 403 });
+  const sp = new globalThis.URL(req.url).searchParams;
+  const khoParam = sp.get('kho');
+  const kho = khoParam ? parseKho(khoParam, true) : 'ALL';
+  if (!kho) return NextResponse.json({ error: 'Kho không hợp lệ (HN / HCM / ALL)' }, { status: 400 });
   const db = getInvoiceAdmin();
-  const { data, error } = await db.from('hoa_don_xuat').select('*').order('created_at', { ascending: false }).limit(50);
+  let q = db.from('hoa_don_xuat').select('*');
+  if (kho !== 'ALL') q = q.eq('kho', kho);
+  const { data, error } = await q.order('created_at', { ascending: false }).limit(50);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json({ rows: data ?? [] });
 }
@@ -19,8 +25,12 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => ({}));
     const dongIn: any[] = Array.isArray(body.dong) ? body.dong : [];
     const ngayEff: string = String(body.ngay || todayVN()).trim();
+    const kho = parseKho(body.kho, false);
     if (!isValidIsoDate(ngayEff)) {
       return NextResponse.json({ error: 'Ngày không hợp lệ (YYYY-MM-DD)' }, { status: 400 });
+    }
+    if (!kho || kho === 'ALL') {
+      return NextResponse.json({ error: 'Kho xuất hóa đơn phải là HN hoặc HCM' }, { status: 400 });
     }
 
     const validDong = dongIn
@@ -57,10 +67,10 @@ export async function POST(req: NextRequest) {
         db.from('dm_thue').select('ma_thue,cap1').range(from, to),
       ),
       fetchAllRows<{ ma_thue: string; sl_ton: number | null }>((from, to) =>
-        db.from('ton_thue_ngay').select('ma_thue,sl_ton').eq('ngay', ngayEff).range(from, to),
+        db.from('ton_thue_ngay').select('ma_thue,sl_ton').eq('ngay', ngayEff).eq('kho', kho).range(from, to),
       ),
       fetchAllRows<{ dong: any[] | null }>((from, to) =>
-        db.from('hoa_don_xuat').select('dong').eq('ngay', ngayEff).range(from, to),
+        db.from('hoa_don_xuat').select('dong').eq('ngay', ngayEff).eq('kho', kho).range(from, to),
       ),
     ]);
 
@@ -109,7 +119,7 @@ export async function POST(req: NextRequest) {
       const avail = ton - tru;
       if (needSl > avail) {
         return NextResponse.json(
-          { error: `Vượt tồn thuế (${ngayEff}): nhóm ${cap} cần ${needSl}, còn ${Math.max(0, avail)} (tồn ${ton} - đã trừ ${tru})` },
+          { error: `Vượt tồn thuế (${ngayEff} · Kho ${kho}): nhóm ${cap} cần ${needSl}, còn ${Math.max(0, avail)} (tồn ${ton} - đã trừ ${tru})` },
           { status: 409 },
         );
       }
@@ -120,7 +130,7 @@ export async function POST(req: NextRequest) {
       const avail = ton - tru;
       if (needSl > avail) {
         return NextResponse.json(
-          { error: `Vượt tồn thuế (${ngayEff}): mã ${ma} cần ${needSl}, còn ${Math.max(0, avail)} (tồn ${ton} - đã trừ ${tru})` },
+          { error: `Vượt tồn thuế (${ngayEff} · Kho ${kho}): mã ${ma} cần ${needSl}, còn ${Math.max(0, avail)} (tồn ${ton} - đã trừ ${tru})` },
           { status: 409 },
         );
       }
@@ -129,6 +139,7 @@ export async function POST(req: NextRequest) {
     const uid = perm.userId ?? null;
     const { error } = await db.from('hoa_don_xuat').insert({
       ngay: ngayEff,
+      kho,
       khach_ma: body.khach_ma ?? null,
       khach_ten: body.khach_ten ?? null,
       tu_ngay: body.tu_ngay ?? null,
@@ -155,6 +166,7 @@ export async function POST(req: NextRequest) {
         entity_id: null,
         details: {
           ngay: ngayEff,
+          kho,
           khach_ma: body.khach_ma ?? null,
           khach_ten: body.khach_ten ?? null,
           tong_vat: tongVatServer,

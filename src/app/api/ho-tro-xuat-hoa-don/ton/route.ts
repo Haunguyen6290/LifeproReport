@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import * as XLSX from 'xlsx';
-import { checkInvoicePerm, fetchAllRows, getInvoiceAdmin, isValidIsoDate, todayVN } from '@/lib/ho-tro-xuat-hoa-don/server';
+import { checkInvoicePerm, fetchAllRows, getInvoiceAdmin, isValidIsoDate, parseKho, todayVN } from '@/lib/ho-tro-xuat-hoa-don/server';
 import { parseTKByHeader, parseTongHopByHeader } from '@/lib/ho-tro-xuat-hoa-don/ton-parser';
 
 type DmThueRow = { ma_thue: string; ten_thue: string | null; cap1: string | null; cap2: string | null; gia_chua_vat: number | null; vat: number | null };
@@ -10,12 +10,26 @@ type CapAssign = { cap1?: string; cap2?: string };
 export async function GET(req: NextRequest) {
   const perm = await checkInvoicePerm(req);
   if (!perm.ok) return NextResponse.json({ error: 'Không có quyền' }, { status: 403 });
-  const kind = new globalThis.URL(req.url).searchParams.get('kind');
+  const sp = new globalThis.URL(req.url).searchParams;
+  const kind = sp.get('kind');
+  const kho = parseKho(sp.get('kho'), true);
+  if (!kho) return NextResponse.json({ error: 'Kho không hợp lệ (HN / HCM / ALL)' }, { status: 400 });
   if (kind === 'nearest') {
     const db = getInvoiceAdmin();
-    const { data } = await db.from('ton_thue_ngay').select('ngay').order('ngay', { ascending: false }).limit(1);
-    const ngay = (data as { ngay?: string }[] | null)?.[0]?.ngay ?? todayVN();
-    return NextResponse.json({ ngay });
+    let qThue = db.from('ton_thue_ngay').select('ngay');
+    let qThuc = db.from('ton_thuc_ngay').select('ngay');
+    if (kho !== 'ALL') {
+      qThue = qThue.eq('kho', kho);
+      qThuc = qThuc.eq('kho', kho);
+    }
+    const [rThue, rThuc] = await Promise.all([
+      qThue.order('ngay', { ascending: false }).limit(1),
+      qThuc.order('ngay', { ascending: false }).limit(1),
+    ]);
+    const dThue = (rThue.data as { ngay?: string }[] | null)?.[0]?.ngay ?? '';
+    const dThuc = (rThuc.data as { ngay?: string }[] | null)?.[0]?.ngay ?? '';
+    const ngay = [dThue, dThuc].filter(Boolean).sort().pop() ?? null;
+    return NextResponse.json({ ngay, kho });
   }
   return NextResponse.json({ error: 'Use POST' }, { status: 400 });
 }
@@ -29,11 +43,13 @@ export async function POST(req: NextRequest) {
     const kind = String(form.get('kind') ?? '').trim(); // 'thue' | 'thuc'
     const mode = String(form.get('mode') ?? 'commit').trim(); // 'preview' | 'commit'
     const ngay = String(form.get('ngay') ?? todayVN()).trim();
+    const kho = parseKho(form.get('kho'), false);
 
     if (!file) return NextResponse.json({ error: 'Chưa có file' }, { status: 400 });
     if (!['thue', 'thuc'].includes(kind)) return NextResponse.json({ error: 'kind phải là thue/thuc' }, { status: 400 });
     if (!['preview', 'commit'].includes(mode)) return NextResponse.json({ error: 'mode phải là preview/commit' }, { status: 400 });
     if (!isValidIsoDate(ngay)) return NextResponse.json({ error: 'Ngày không hợp lệ (YYYY-MM-DD)' }, { status: 400 });
+    if (!kho || kho === 'ALL') return NextResponse.json({ error: 'Kho nhập tồn phải là HN hoặc HCM' }, { status: 400 });
     if (file.size > 15 * 1024 * 1024) return NextResponse.json({ error: 'File quá lớn (>15MB)' }, { status: 400 });
 
     const buf = Buffer.from(await file.arrayBuffer());
@@ -184,11 +200,13 @@ export async function POST(req: NextRequest) {
         const { count: existingInvoicesCount } = await db
           .from('hoa_don_xuat')
           .select('id', { count: 'exact', head: true })
-          .eq('ngay', ngay);
+          .eq('ngay', ngay)
+          .eq('kho', kho);
         return NextResponse.json({
           ok: true,
           preview: true,
           kind,
+          kho,
           ngay,
           soDong: rows.length,
           newCount,
@@ -274,13 +292,13 @@ export async function POST(req: NextRequest) {
         if (error) return NextResponse.json({ error: error.message }, { status: 500 });
       }
 
-      // Xóa tồn thuế cũ + hóa đơn trừ tạm của ngày này (import tồn thuế mới = reset từ đầu ngày)
-      const delTon = await db.from('ton_thue_ngay').delete().eq('ngay', ngay);
+      // Xóa tồn thuế cũ + hóa đơn trừ tạm của đúng ngày + kho này (import tồn thuế mới = reset từ đầu ngày của kho đó)
+      const delTon = await db.from('ton_thue_ngay').delete().eq('ngay', ngay).eq('kho', kho);
       if (delTon.error) return NextResponse.json({ error: delTon.error.message }, { status: 500 });
-      const delHd = await db.from('hoa_don_xuat').delete().eq('ngay', ngay);
+      const delHd = await db.from('hoa_don_xuat').delete().eq('ngay', ngay).eq('kho', kho);
       if (delHd.error) return NextResponse.json({ error: delHd.error.message }, { status: 500 });
 
-      const toIns = rows.map((r) => ({ ngay, ma_thue: r.ma, sl_ton: r.sl, gia_chua_vat: r.gia, vat: r.vat }));
+      const toIns = rows.map((r) => ({ ngay, kho, ma_thue: r.ma, sl_ton: r.sl, gia_chua_vat: r.gia, vat: r.vat }));
       for (let i = 0; i < toIns.length; i += 1000) {
         const { error } = await db.from('ton_thue_ngay').insert(toIns.slice(i, i + 1000));
         if (error) return NextResponse.json({ error: error.message }, { status: 500 });
@@ -291,6 +309,7 @@ export async function POST(req: NextRequest) {
         ok: true,
         preview: false,
         kind,
+        kho,
         ngay,
         soDong: rows.length,
         newCount,
@@ -350,6 +369,7 @@ export async function POST(req: NextRequest) {
           ok: true,
           preview: true,
           kind,
+          kho,
           ngay,
           soDong: rows.length,
           newCount,
@@ -415,11 +435,11 @@ export async function POST(req: NextRequest) {
         if (error) return NextResponse.json({ error: error.message }, { status: 500 });
       }
 
-      // Chỉ xóa tồn thực cũ của ngày này — KHÔNG xóa hoa_don_xuat
-      const delTon = await db.from('ton_thuc_ngay').delete().eq('ngay', ngay);
+      // Chỉ xóa tồn thực cũ của đúng ngày + kho này — KHÔNG xóa hoa_don_xuat
+      const delTon = await db.from('ton_thuc_ngay').delete().eq('ngay', ngay).eq('kho', kho);
       if (delTon.error) return NextResponse.json({ error: delTon.error.message }, { status: 500 });
 
-      const toIns = rows.map((r) => ({ ngay, ma_thuc: r.ma, sl_kha_dung: r.sl }));
+      const toIns = rows.map((r) => ({ ngay, kho, ma_thuc: r.ma, sl_kha_dung: r.sl }));
       for (let i = 0; i < toIns.length; i += 1000) {
         const { error } = await db.from('ton_thuc_ngay').insert(toIns.slice(i, i + 1000));
         if (error) return NextResponse.json({ error: error.message }, { status: 500 });
@@ -430,6 +450,7 @@ export async function POST(req: NextRequest) {
         ok: true,
         preview: false,
         kind,
+        kho,
         ngay,
         soDong: rows.length,
         newCount,

@@ -5,6 +5,7 @@ import { AppSidebar } from '@/components/AppSidebar';
 import { supabase } from '@/lib/supabase/client';
 import { fmtDot, parseDot } from '@/lib/ho-tro-xuat-hoa-don/calc';
 import { calcGiaChua, calcGiaDa, suggestInvoice, type SuggestInvRow } from '@/lib/ho-tro-xuat-hoa-don/suggest';
+import { buildSoTonExportSheets, THUC_EXPORT_HEADERS, THUE_EXPORT_HEADERS } from '@/lib/ho-tro-xuat-hoa-don/ton-export';
 import { CapCombobox } from '@/components/CapCombobox';
 
 const fmt = (n: number | string) => {
@@ -52,6 +53,7 @@ function Screen() {
   type TonAnomaly = { ma: string; ten: string; sl: number };
   type TonPreview = {
     kind: 'thue' | 'thuc';
+    kho?: 'HN' | 'HCM';
     ngay: string;
     soDong: number;
     newCount: number;
@@ -71,6 +73,13 @@ function Screen() {
     anomaliesTotal?: number;
   };
   const [soTon, setSoTon] = useState<SoTonRow[]>([]);
+  const [soTonLoading, setSoTonLoading] = useState(false);
+  const [soTonHasData, setSoTonHasData] = useState(true);
+  const soTonReqIdRef = useRef(0);
+  const [tonKho, setTonKho] = useState<'ALL' | 'HN' | 'HCM'>('HN');
+  const [importKho, setImportKho] = useState<'HN' | 'HCM'>('HN');
+  const [goiyKho, setGoiyKho] = useState<'HN' | 'HCM'>('HN');
+  const [lsKho, setLsKho] = useState<'ALL' | 'HN' | 'HCM'>('ALL');
   const [qTon, setQTon] = useState('');
   const [tonMsg, setTonMsg] = useState('');
   const [tonErr, setTonErr] = useState('');
@@ -227,56 +236,72 @@ function Screen() {
     for (const c of (tonPreview?.cap2List ?? [])) if (c && !s.has(c.toUpperCase())) s.set(c.toUpperCase(), c);
     return [...s.values()].sort();
   }, [dmCap2, tonPreview]);
-  async function loadSoTon() {
-    const h = await authHeader();
-    const fetchTon = async (ngayStr: string) => {
-      const [r, t] = await Promise.all([
-        fetch(`/api/ho-tro-xuat-hoa-don/so-ton?ngay=${ngayStr}`, { headers: h }),
-        fetch(`/api/ho-tro-xuat-hoa-don/tru-tam?ngay=${ngayStr}`, { headers: h }),
-      ]);
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) return { rows: [] as any[], ok: false };
-      if (j.thucPerMa) setThucPerMa(j.thucPerMa as Record<string, number>);
-      let rows = (j.rows ?? []) as any[];
-      try {
-        const tj = await t.json().catch(() => ({}));
-        const byCap: Record<string, number> = (tj as any)?.byCap ?? {};
-        const byCap2: Record<string, number> = (tj as any)?.byCap2 ?? {};
-        const byMa: Record<string, number> = (tj as any)?.byMa ?? {};
-        if (Object.keys(byCap).length || Object.keys(byCap2).length || Object.keys(byMa).length) {
-          rows = rows.map((row: any) => {
-            const cap1U = String(row.cap1 ?? '').trim().toUpperCase();
-            const cap2U = String(row.cap2 ?? '').trim().toUpperCase();
-            const tru1 = cap1U ? Number(byCap[cap1U] ?? 0) : Number(byMa[row.ma_thue] ?? 0);
-            const tru2 = cap2U ? Number(byCap2[cap2U] ?? 0) : 0;
-            const newTon1 = Math.max(0, Number(row.ton_thue1 ?? 0) - tru1);
-            const newThua = newTon1 - Number(row.ton_thuc1 ?? 0);
-            const newTon2 = row.ton_thue2 !== '—' && row.ton_thue2 != null ? Math.max(0, Number(row.ton_thue2) - tru2) : row.ton_thue2;
-            return { ...row, ton_thue1: newTon1, ton_thue2: newTon2, thua: newThua };
-          });
-        }
-      } catch {}
-      return { rows, ok: true };
-    };
-    let { rows } = await fetchTon(ngay);
-    const hasData = rows.some((r: any) => Number(r.ton_thue1 ?? 0) > 0);
-    if (!hasData) {
-      try {
-        const rn = await fetch('/api/ho-tro-xuat-hoa-don/ton?kind=nearest', { headers: h });
-        const jn = await rn.json().catch(() => ({}));
-        const nearest = String(jn?.ngay ?? '');
-        if (nearest && nearest !== ngay) {
-          const fb = await fetchTon(nearest);
-          if (fb.rows.some((r: any) => Number(r.ton_thue1 ?? 0) > 0)) {
-            setTonNgay(nearest);
-            setSoTon(fb.rows);
-            return;
+  const activeSoTonKho: 'ALL' | 'HN' | 'HCM' = tab === 'ton' ? tonKho : goiyKho;
+
+  async function loadSoTon(khoOverride?: 'ALL' | 'HN' | 'HCM') {
+    const khoEff = khoOverride ?? activeSoTonKho;
+    const reqId = ++soTonReqIdRef.current;
+    setSoTonLoading(true);
+    try {
+      const h = await authHeader();
+      const fetchTon = async (ngayStr: string) => {
+        const [r, t] = await Promise.all([
+          fetch(`/api/ho-tro-xuat-hoa-don/so-ton?ngay=${ngayStr}&kho=${khoEff}`, { headers: h }),
+          fetch(`/api/ho-tro-xuat-hoa-don/tru-tam?ngay=${ngayStr}&kho=${khoEff}`, { headers: h }),
+        ]);
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) return { rows: [] as any[], thucPerMa: null as Record<string, number> | null, ok: false };
+        let rows = (j.rows ?? []) as any[];
+        try {
+          const tj = await t.json().catch(() => ({}));
+          const byCap: Record<string, number> = (tj as any)?.byCap ?? {};
+          const byCap2: Record<string, number> = (tj as any)?.byCap2 ?? {};
+          const byMa: Record<string, number> = (tj as any)?.byMa ?? {};
+          if (Object.keys(byCap).length || Object.keys(byCap2).length || Object.keys(byMa).length) {
+            rows = rows.map((row: any) => {
+              const cap1U = String(row.cap1 ?? '').trim().toUpperCase();
+              const cap2U = String(row.cap2 ?? '').trim().toUpperCase();
+              const tru1 = cap1U ? Number(byCap[cap1U] ?? 0) : Number(byMa[row.ma_thue] ?? 0);
+              const tru2 = cap2U ? Number(byCap2[cap2U] ?? 0) : 0;
+              const newTon1 = Math.max(0, Number(row.ton_thue1 ?? 0) - tru1);
+              const newThua = newTon1 - Number(row.ton_thuc1 ?? 0);
+              const newTon2 = row.ton_thue2 !== '—' && row.ton_thue2 != null ? Math.max(0, Number(row.ton_thue2) - tru2) : row.ton_thue2;
+              return { ...row, ton_thue1: newTon1, ton_thue2: newTon2, thua: newThua };
+            });
           }
-        }
-      } catch {}
+        } catch {}
+        return { rows, thucPerMa: (j.thucPerMa ?? null) as Record<string, number> | null, ok: true };
+      };
+
+      const res = await fetchTon(ngay);
+      if (reqId !== soTonReqIdRef.current) return;
+      const hasData = res.rows.some((r: any) => Number(r.ton_thue1 ?? 0) > 0 || Number(r.ton_thuc1 ?? 0) > 0);
+      if (!hasData) {
+        try {
+          const rn = await fetch(`/api/ho-tro-xuat-hoa-don/ton?kind=nearest&kho=${khoEff}`, { headers: h });
+          const jn = await rn.json().catch(() => ({}));
+          if (reqId !== soTonReqIdRef.current) return;
+          const nearest = String(jn?.ngay ?? '');
+          if (nearest && nearest !== ngay) {
+            const fb = await fetchTon(nearest);
+            if (reqId !== soTonReqIdRef.current) return;
+            if (fb.rows.some((r: any) => Number(r.ton_thue1 ?? 0) > 0 || Number(r.ton_thuc1 ?? 0) > 0)) {
+              if (fb.thucPerMa) setThucPerMa(fb.thucPerMa);
+              setTonNgay(nearest);
+              setSoTon(fb.rows);
+              setSoTonHasData(true);
+              return;
+            }
+          }
+        } catch {}
+      }
+      if (res.thucPerMa) setThucPerMa(res.thucPerMa);
+      setTonNgay(ngay);
+      setSoTon(res.rows);
+      setSoTonHasData(hasData);
+    } finally {
+      if (reqId === soTonReqIdRef.current) setSoTonLoading(false);
     }
-    setTonNgay(ngay);
-    setSoTon(rows);
   }
   async function loadKhachList() {
     const all: any[] = [];
@@ -291,25 +316,73 @@ function Screen() {
     }
     setKhachList(all);
   }
-  async function loadLs() {
+  async function loadLs(khoOverride?: 'ALL' | 'HN' | 'HCM') {
+    const kEff = khoOverride ?? lsKho;
     const h = await authHeader();
-    const r = await fetch('/api/ho-tro-xuat-hoa-don/hoa-don', { headers: h });
+    const r = await fetch(`/api/ho-tro-xuat-hoa-don/hoa-don?kho=${kEff}`, { headers: h });
     const j = await r.json();
     if (r.ok) setLs(j.rows ?? []);
   }
 
   useEffect(() => { loadDm(); loadCaps(); loadKhachList(); }, []);
   useEffect(() => {
-    loadSoTon();
+    loadSoTon(activeSoTonKho);
+  }, [ngay, activeSoTonKho]);
+  useEffect(() => {
     setTonPreview(null);
     setTonFile(null);
     setTonAssigns({});
-  }, [ngay]);
-  useEffect(() => { if (tab === 'ls') loadLs(); }, [tab]);
+  }, [ngay, importKho]);
+  useEffect(() => { if (tab === 'ls') loadLs(lsKho); }, [tab, lsKho]);
 
-  // đổi khách hoặc đổi tổng tiền thì xóa lịch sử gợi ý cũ
+  // đổi khách, tổng tiền hoặc kho xuất hóa đơn thì xóa dữ liệu tạm cũ tránh nhầm kho
   useEffect(() => { setKhachRows([]); setKhachDebt(null); goiyHistoryRef.current = []; }, [khach]);
   useEffect(() => { goiyHistoryRef.current = []; }, [tongVAT]);
+  useEffect(() => {
+    setInv([
+      { ma: '', ten: '', sl: '', giaChua: '', vat: 10, giaDa: '', lk: { ma: false, sl: false, gia: false } },
+      { ma: '', ten: '', sl: '', giaChua: '', vat: 10, giaDa: '', lk: { ma: false, sl: false, gia: false } },
+      { ma: '', ten: '', sl: '', giaChua: '', vat: 10, giaDa: '', lk: { ma: false, sl: false, gia: false } },
+    ]);
+    setMaQuery({});
+    setMaOpen(null);
+    setSelectedRow(null);
+    setGoiySeed(0);
+    setKhachRows([]);
+    goiyHistoryRef.current = [];
+    setGoiyMsg('');
+    setGoiyErr('');
+    setSavedInv(false);
+  }, [goiyKho]);
+
+  async function exportSoTonExcel() {
+    if (soTonLoading || (!soTon.length && !dmThuc.length)) return;
+    try {
+      const XLSX = await import('xlsx');
+      const { thueRows, thucRows } = buildSoTonExportSheets(soTon, dmThuc, thucPerMa);
+      const wb = XLSX.utils.book_new();
+      const wsThue = XLSX.utils.json_to_sheet(thueRows, { header: THUE_EXPORT_HEADERS });
+      wsThue['!cols'] = [
+        { wch: 18 }, { wch: 36 }, { wch: 18 }, { wch: 14 },
+        { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 13 },
+        { wch: 12 }, { wch: 12 }, { wch: 14 },
+      ];
+      XLSX.utils.book_append_sheet(wb, wsThue, 'DoiChieu_MaThue');
+
+      const wsThuc = XLSX.utils.json_to_sheet(thucRows, { header: THUC_EXPORT_HEADERS });
+      wsThuc['!cols'] = [
+        { wch: 18 }, { wch: 36 }, { wch: 18 }, { wch: 14 },
+        { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 13 },
+        { wch: 12 }, { wch: 12 }, { wch: 14 },
+      ];
+      XLSX.utils.book_append_sheet(wb, wsThuc, 'DoiChieu_MaThuc');
+
+      const khoTag = tonKho === 'ALL' ? 'GopChung' : tonKho;
+      XLSX.writeFile(wb, `SoTon_${khoTag}_${tonNgay || ngay}.xlsx`);
+    } catch (e: unknown) {
+      setTonErr(e instanceof Error ? e.message : 'Không xuất được file Excel');
+    }
+  }
 
   // Khach detail: lay tu sales_rows (Bao cao ban hang) + 4 cot ton
   async function xemKhach() {
@@ -322,7 +395,7 @@ function Screen() {
       if (d && d.moc) setKhachDebt({ con_thieu: d.con_thieu == null ? null : Number(d.con_thieu), den: d.den ?? khDen, moc: d.moc, du_lieu_den: d.du_lieu_den ?? '' });
       else setKhachDebt(null);
     }).catch(() => setKhachDebt(null));
-    const sp2 = new URLSearchParams({ ma_kh: khach, tu: khTu, den: khDen });
+    const sp2 = new URLSearchParams({ ma_kh: khach, tu: khTu, den: khDen, kho: goiyKho });
     const r = await fetch(`/api/ho-tro-xuat-hoa-don/so-chi-tiet-khach?${sp2}`, { headers: h });
     const j = await r.json();
     if (!r.ok) { setKhachRows([]); return; }
@@ -378,6 +451,7 @@ function Screen() {
       const fd = new FormData();
       fd.append('file', file);
       fd.append('kind', kind);
+      fd.append('kho', importKho);
       fd.append('mode', 'preview');
       fd.append('ngay', ngay);
       const r = await fetch('/api/ho-tro-xuat-hoa-don/ton', { method: 'POST', headers: h, body: fd });
@@ -407,6 +481,7 @@ function Screen() {
       const fd = new FormData();
       fd.append('file', tonFile);
       fd.append('kind', tonPreview.kind);
+      fd.append('kho', tonPreview.kho ?? importKho);
       fd.append('mode', 'commit');
       fd.append('ngay', tonPreview.ngay);
       const cleanAssigns: Record<string, { cap1: string; cap2: string }> = {};
@@ -421,8 +496,9 @@ function Screen() {
       if (!j) { setTonErr('Lỗi phản hồi server khi lưu tồn'); return; }
       if (!r.ok) { setTonErr(j.error ?? `Lỗi ${r.status}`); return; }
       const label = tonPreview.kind === 'thue' ? 'tồn thuế' : 'tồn thực';
+      const khoLbl = (j.kho || tonPreview.kho || importKho) === 'HCM' ? 'Kho TP.HCM' : 'Kho Hà Nội';
       const parts = [
-        `Đã lưu ${j.soDong} dòng ${label} (ngày ${fmtD(j.ngay)})`,
+        `Đã lưu ${j.soDong} dòng ${label} — ${khoLbl} (ngày ${fmtD(j.ngay)})`,
         j.newCount ? `thêm ${j.newCount} mã mới` : '',
         j.assignedCount ? `đã gán ${j.assignedCount} Mã Tham Chiếu` : '',
         j.remainingMissingCount ? `còn ${j.remainingMissingCount} mã chưa gán Cap 1` : '',
@@ -444,7 +520,9 @@ function Screen() {
     if (!d) return { t1: '—', r1: '—', t2: '—', r2: '—' };
     const st = soTon.find((s) => String(s.cap1||'').toUpperCase() === String(d.cap1||'').toUpperCase());
     if (!st) return { t1: '—', r1: '—', t2: '—', r2: '—' };
-    return { t1: fmt(st.ton_thue1), r1: fmt(st.ton_thuc1), t2: fmt(st.ton_thue2 as any), r2: fmt(st.ton_thuc2 as any) };
+    const t2 = st.ton_thue2 == null || st.ton_thue2 === '—' ? '—' : fmt(st.ton_thue2 as number);
+    const r2 = st.ton_thuc2 == null || st.ton_thuc2 === '—' ? '—' : fmt(st.ton_thuc2 as number);
+    return { t1: fmt(st.ton_thue1), r1: fmt(st.ton_thuc1), t2, r2 };
   }
 
   function getThua(ma: string): number {
@@ -462,6 +540,7 @@ function Screen() {
   }
 
   function doGoiY(forKhach = false, variant = false) {
+    if (soTonLoading) { setGoiyMsg('Đang tải tồn kho, chờ 1 giây rồi bấm lại…'); return; }
     setGoiyErr('');
     const nextSeed = goiySeed + 1;
     setGoiySeed(nextSeed);
@@ -500,7 +579,7 @@ function Screen() {
   }
 
   async function luuXuat() {
-    if (savingInv || savedInv) return;
+    if (savingInv || savedInv || soTonLoading) return;
     setGoiyErr('');
     setGoiyMsg('');
 
@@ -536,6 +615,7 @@ function Screen() {
         headers: { ...h, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ngay: effectiveNgay,
+          kho: goiyKho,
           khach_ma: khach || null,
           khach_ten: khach ? (khachList.find((k: any) => k.ma_kh === khach)?.ten_kh ?? null) : null,
           tu_ngay: khTu,
@@ -569,12 +649,12 @@ function Screen() {
           const ws = XLSX.utils.json_to_sheet(rows);
           const wb = XLSX.utils.book_new();
           XLSX.utils.book_append_sheet(wb, ws, 'HoaDon');
-          XLSX.writeFile(wb, `HoaDon_${effectiveNgay}_${Date.now()}.xlsx`);
+          XLSX.writeFile(wb, `HoaDon_${goiyKho}_${effectiveNgay}_${Date.now()}.xlsx`);
         } catch {}
         // Đợi load lại tồn (đã trừ) trước khi báo xong
-        await Promise.all([loadLs(), loadSoTon()]);
+        await Promise.all([loadLs(lsKho), loadSoTon(goiyKho)]);
         setSavedInv(true);
-        setGoiyMsg(`Đã lưu & xuất hóa đơn thành công (sổ tồn ngày ${fmtD(effectiveNgay)}) ✓`);
+        setGoiyMsg(`Đã lưu & xuất hóa đơn Kho ${goiyKho === 'HCM' ? 'TP.HCM' : 'Hà Nội'} thành công (sổ tồn ngày ${fmtD(effectiveNgay)}) ✓`);
       } else {
         setGoiyErr(j.error ?? `Lỗi lưu hóa đơn (${r.status})`);
       }
@@ -843,12 +923,31 @@ function Screen() {
                 <span className="text-xs text-slate-500">Ngày áp dụng: <b>{fmtD(ngay)}</b></span>
               </div>
               <div className="mt-3 flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 text-xs">
+                  <span className="px-2 font-semibold text-slate-600">Nhập vào kho:</span>
+                  <button
+                    type="button"
+                    disabled={tonBusy || tonCommitting || !!tonPreview}
+                    onClick={() => { setImportKho('HN'); if (tonKho !== 'ALL') setTonKho('HN'); }}
+                    className={`rounded-md px-2.5 py-1 font-bold transition disabled:opacity-50 ${importKho === 'HN' ? 'bg-[#1e3a8a] text-white shadow' : 'text-slate-600 hover:bg-white'}`}
+                  >
+                    Hà Nội (HN)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={tonBusy || tonCommitting || !!tonPreview}
+                    onClick={() => { setImportKho('HCM'); if (tonKho !== 'ALL') setTonKho('HCM'); }}
+                    className={`rounded-md px-2.5 py-1 font-bold transition disabled:opacity-50 ${importKho === 'HCM' ? 'bg-teal-600 text-white shadow' : 'text-slate-600 hover:bg-white'}`}
+                  >
+                    TP.HCM (HCM)
+                  </button>
+                </div>
                 <label className={`rounded-lg border border-slate-200 px-4 py-1.5 text-sm font-semibold transition ${tonBusy || tonCommitting ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:border-[#1e3a8a]'}`}>
-                  📥 Import tồn thuế
+                  📥 Import tồn thuế ({importKho})
                   <input type="file" accept=".xlsx,.xls" disabled={tonBusy || tonCommitting} className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) previewTon('thue', f); e.target.value = ''; }} />
                 </label>
                 <label className={`rounded-lg border border-slate-200 px-4 py-1.5 text-sm font-semibold transition ${tonBusy || tonCommitting ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:border-[#1e3a8a]'}`}>
-                  📥 Import tồn thực
+                  📥 Import tồn thực ({importKho})
                   <input type="file" accept=".xlsx,.xls" disabled={tonBusy || tonCommitting} className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) previewTon('thuc', f); e.target.value = ''; }} />
                 </label>
                 {tonBusy && <span className="text-xs font-medium text-[#1e3a8a]">⏳ Đang đọc file & đối chiếu Danh mục…</span>}
@@ -869,7 +968,7 @@ function Screen() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <p className="text-sm font-bold text-sky-950">
-                          Xem trước {tonPreview.kind === 'thue' ? 'Tồn thuế' : 'Tồn thực'} — CHƯA lưu vào hệ thống
+                          Xem trước {tonPreview.kind === 'thue' ? 'Tồn thuế' : 'Tồn thực'} — {(tonPreview.kho ?? importKho) === 'HCM' ? 'Kho TP.HCM (HCM)' : 'Kho Hà Nội (HN)'} — CHƯA lưu vào hệ thống
                         </p>
                         <p className="mt-0.5 text-xs text-slate-600">
                           File: <b>{tonFile?.name}</b> · Ngày: <b>{fmtD(tonPreview.ngay)}</b> · Tổng: <b>{tonPreview.soDong}</b> mã
@@ -943,7 +1042,7 @@ function Screen() {
 
                     {tonPreview.kind === 'thue' && tonPreview.existingInvoicesCount > 0 && (
                       <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
-                        ⚠ Ngày {fmtD(tonPreview.ngay)} hiện đang có <b>{tonPreview.existingInvoicesCount}</b> hóa đơn trừ tạm. Xác nhận lưu tồn thuế mới sẽ reset sạch danh sách trừ tạm ngày này.
+                        ⚠ Ngày {fmtD(tonPreview.ngay)} tại <b>{(tonPreview.kho ?? importKho) === 'HCM' ? 'Kho TP.HCM' : 'Kho Hà Nội'}</b> hiện đang có <b>{tonPreview.existingInvoicesCount}</b> hóa đơn trừ tạm. Xác nhận lưu tồn thuế mới sẽ chỉ reset trừ tạm của kho này (không ảnh hưởng kho còn lại).
                       </div>
                     )}
 
@@ -1056,7 +1155,7 @@ function Screen() {
                       >
                         {tonCommitting
                           ? '⏳ Đang lưu tồn & cập nhật Danh mục…'
-                          : `✓ Xác nhận lưu ${tonPreview.soDong} dòng${assignedNow > 0 ? ` + gán ${assignedNow} Cap` : ''}`}
+                          : `✓ Xác nhận lưu ${tonPreview.soDong} dòng vào ${(tonPreview.kho ?? importKho) === 'HCM' ? 'Kho TP.HCM' : 'Kho Hà Nội'}${assignedNow > 0 ? ` + gán ${assignedNow} Cap` : ''}`}
                       </button>
                       <button
                         onClick={() => { setTonPreview(null); setTonFile(null); setTonAssigns({}); setTonErr(''); }}
@@ -1073,10 +1172,55 @@ function Screen() {
 
             <div className="rounded-xl border border-slate-200 bg-white p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <b className="text-sm text-[#0f2a4a]">Tìm kiếm</b>
-                <input value={qTon} onChange={(e) => setQTon(e.target.value)} placeholder="Tìm Mã Tham Chiếu 1/2…" className="rounded-md border border-slate-200 px-3 py-1.5 text-sm w-[220px]" />
+                <div className="flex flex-wrap items-center gap-2">
+                  <b className="text-sm text-[#0f2a4a]">Sổ tồn đối chiếu</b>
+                  <div className="flex gap-1 rounded-lg bg-slate-100 p-1 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setTonKho('ALL')}
+                      className={`rounded-md px-2.5 py-1 font-bold transition ${tonKho === 'ALL' ? 'bg-slate-800 text-white shadow' : 'text-slate-600 hover:bg-white'}`}
+                    >
+                      Gộp chung (HN+HCM)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setTonKho('HN'); setImportKho('HN'); }}
+                      className={`rounded-md px-2.5 py-1 font-bold transition ${tonKho === 'HN' ? 'bg-[#1e3a8a] text-white shadow' : 'text-slate-600 hover:bg-white'}`}
+                    >
+                      Hà Nội (HN)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setTonKho('HCM'); setImportKho('HCM'); }}
+                      className={`rounded-md px-2.5 py-1 font-bold transition ${tonKho === 'HCM' ? 'bg-teal-600 text-white shadow' : 'text-slate-600 hover:bg-white'}`}
+                    >
+                      TP.HCM (HCM)
+                    </button>
+                  </div>
+                  {tonNgay !== ngay && (
+                    <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 ring-1 ring-amber-200">
+                      Dữ liệu ngày {fmtD(tonNgay)}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input value={qTon} onChange={(e) => setQTon(e.target.value)} placeholder="Tìm Mã Tham Chiếu 1/2…" className="rounded-md border border-slate-200 px-3 py-1.5 text-sm w-[220px]" />
+                  <button
+                    type="button"
+                    onClick={exportSoTonExcel}
+                    disabled={soTonLoading || (!soTon.length && !dmThuc.length)}
+                    className="rounded-md border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                  >
+                    📤 Xuất Excel đối chiếu
+                  </button>
+                </div>
               </div>
-              <div className="mb-2 flex items-center gap-2">
+              {!soTonLoading && !soTonHasData && (
+                <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
+                  ℹ {tonKho === 'HCM' ? 'Kho TP.HCM (HCM)' : tonKho === 'HN' ? 'Kho Hà Nội (HN)' : 'Các kho'} hiện chưa có dữ liệu tồn — vui lòng chọn kho và bấm Import tồn thuế / tồn thực ở khung trên.
+                </div>
+              )}
+              <div className="mt-2 mb-2 flex items-center gap-2">
                 <div className="flex gap-1 rounded-lg bg-slate-100 p-1">
                   <button onClick={() => setTonTab('thue')} className={`rounded-md px-3 py-1 text-xs font-bold ${tonTab === 'thue' ? 'bg-white shadow text-[#0f2a4a]' : 'text-slate-500'}`}>Tồn thuế ({dmThue.length})</button>
                   <button onClick={() => setTonTab('thuc')} className={`rounded-md px-3 py-1 text-xs font-bold ${tonTab === 'thuc' ? 'bg-white shadow text-[#0f2a4a]' : 'text-slate-500'}`}>Tồn thực ({dmThuc.length})</button>
@@ -1086,9 +1230,15 @@ function Screen() {
               <div className="overflow-auto rounded-lg border border-slate-200 max-h-[600px]">
                 <table className="w-full text-xs">
                   <thead className="sticky top-0"><tr className="bg-[#eff6ff] text-[#1e3a8a]"><th className="px-2 py-1.5 text-left">Mã thuế</th><th className="px-2 py-1.5 text-left">Tên thuế</th><th className="px-2 py-1.5 text-left">Mã Tham Chiếu 1</th><th className="px-2 py-1.5 text-left w-[100px]">Mã Tham Chiếu 2</th><th className="px-2 py-1.5 text-right">Tồn thuế 1</th><th className="px-2 py-1.5 text-right">Tồn thực 1</th><th className="px-2 py-1.5 text-right">Thừa 1</th><th className="px-2 py-1.5 text-right">Tồn thuế 2</th><th className="px-2 py-1.5 text-right">Tồn thực 2</th><th className="px-2 py-1.5 text-right">Thừa 2</th></tr></thead>
-                  <tbody>{soTon.filter((r) => !qTon || r.ma_thue.toLowerCase().includes(qTon.toLowerCase()) || r.ten_thue.toLowerCase().includes(qTon.toLowerCase()) || r.cap1.toLowerCase().includes(qTon.toLowerCase()) || r.cap2.toLowerCase().includes(qTon.toLowerCase())).slice(0, 600).map((r) => (
-                    <tr key={r.ma_thue} className="border-t border-slate-100 hover:bg-slate-50"><td className="px-2 py-1 font-mono">{r.ma_thue}</td><td className="px-2 py-1 max-w-[280px] truncate" title={r.ten_thue}>{r.ten_thue}</td><td className="px-2 py-1 font-mono">{r.cap1 || '—'}</td><td className="px-2 py-1 font-mono text-[11px]">{r.cap2 || '—'}</td><td className="px-2 py-1 text-right tabular-nums">{fmt(r.ton_thue1)}</td><td className="px-2 py-1 text-right tabular-nums">{fmt(r.ton_thuc1)}</td><td className={`px-2 py-1 text-right font-bold tabular-nums ${(() => { const th1 = Number(r.ton_thue1 ?? 0) - Number(r.ton_thuc1 ?? 0); return th1 > 0 ? 'text-emerald-600 bg-emerald-50' : th1 < 0 ? 'text-red-600 bg-red-50' : ''; })()}`}>{(() => { const th1 = Number(r.ton_thue1 ?? 0) - Number(r.ton_thuc1 ?? 0); return th1 > 0 ? `+${fmt(th1)}` : fmt(th1); })()}</td><td className="px-2 py-1 text-right tabular-nums">{r.ton_thue2 === '—' ? '—' : fmt(r.ton_thue2 as number)}</td><td className="px-2 py-1 text-right tabular-nums">{r.ton_thuc2 === '—' ? '—' : fmt(r.ton_thuc2 as number)}</td><td className={`px-2 py-1 text-right font-bold tabular-nums ${(() => { const th2 = r.cap2 ? (Number(r.ton_thue2 ?? 0) - Number(r.ton_thuc2 ?? 0)) : 0; return th2 > 0 ? 'text-emerald-600 bg-emerald-50' : th2 < 0 ? 'text-red-600 bg-red-50' : ''; })()}`}>{(() => { if (!r.cap2) return '—'; const th2 = Number(r.ton_thue2 ?? 0) - Number(r.ton_thuc2 ?? 0); return th2 > 0 ? `+${fmt(th2)}` : fmt(th2); })()}</td></tr>
-                  ))}</tbody>
+                  <tbody>{soTon.filter((r) => !qTon || r.ma_thue.toLowerCase().includes(qTon.toLowerCase()) || r.ten_thue.toLowerCase().includes(qTon.toLowerCase()) || r.cap1.toLowerCase().includes(qTon.toLowerCase()) || r.cap2.toLowerCase().includes(qTon.toLowerCase())).slice(0, 600).map((r) => {
+                    const hasT2 = r.ton_thue2 != null && r.ton_thue2 !== '—';
+                    const hasR2 = r.ton_thuc2 != null && r.ton_thuc2 !== '—';
+                    const th1 = Number(r.ton_thue1 ?? 0) - Number(r.ton_thuc1 ?? 0);
+                    const th2 = r.cap2 && hasT2 && hasR2 ? Number(r.ton_thue2) - Number(r.ton_thuc2) : null;
+                    return (
+                      <tr key={r.ma_thue} className="border-t border-slate-100 hover:bg-slate-50"><td className="px-2 py-1 font-mono">{r.ma_thue}</td><td className="px-2 py-1 max-w-[280px] truncate" title={r.ten_thue}>{r.ten_thue}</td><td className="px-2 py-1 font-mono">{r.cap1 || '—'}</td><td className="px-2 py-1 font-mono text-[11px]">{r.cap2 || '—'}</td><td className="px-2 py-1 text-right tabular-nums">{fmt(r.ton_thue1)}</td><td className="px-2 py-1 text-right tabular-nums">{fmt(r.ton_thuc1)}</td><td className={`px-2 py-1 text-right font-bold tabular-nums ${th1 > 0 ? 'text-emerald-600 bg-emerald-50' : th1 < 0 ? 'text-red-600 bg-red-50' : ''}`}>{th1 > 0 ? `+${fmt(th1)}` : fmt(th1)}</td><td className="px-2 py-1 text-right tabular-nums">{hasT2 ? fmt(r.ton_thue2 as number) : '—'}</td><td className="px-2 py-1 text-right tabular-nums">{hasR2 ? fmt(r.ton_thuc2 as number) : '—'}</td><td className={`px-2 py-1 text-right font-bold tabular-nums ${th2 == null || th2 === 0 ? '' : th2 > 0 ? 'text-emerald-600 bg-emerald-50' : 'text-red-600 bg-red-50'}`}>{th2 == null ? '—' : th2 > 0 ? `+${fmt(th2)}` : fmt(th2)}</td></tr>
+                    );
+                  })}</tbody>
                 </table>
               </div>
               ) : (
@@ -1096,20 +1246,32 @@ function Screen() {
                 <table className="w-full text-xs">
                   <thead className="sticky top-0"><tr className="bg-[#eff6ff] text-[#1e3a8a]"><th className="px-2 py-1.5 text-left">Mã thực</th><th className="px-2 py-1.5 text-left">Tên thực</th><th className="px-2 py-1.5 text-left">Mã Tham Chiếu 1</th><th className="px-2 py-1.5 text-left w-[100px]">Mã Tham Chiếu 2</th><th className="px-2 py-1.5 text-right">Tồn thuế 1</th><th className="px-2 py-1.5 text-right">Tồn thực 1</th><th className="px-2 py-1.5 text-right">Thừa 1</th><th className="px-2 py-1.5 text-right">Tồn thuế 2</th><th className="px-2 py-1.5 text-right">Tồn thực 2</th><th className="px-2 py-1.5 text-right">Thừa 2</th></tr></thead>
                   <tbody>{(() => {
-                    const capMap = new Map(soTon.map((s) => [s.cap1, s] as const));
+                    const capMap = new Map<string, SoTonRow>();
+                    const cap2Map = new Map<string, SoTonRow>();
+                    for (const s of soTon) {
+                      const k1 = String(s.cap1 ?? '').trim().toUpperCase();
+                      if (k1 && !capMap.has(k1)) capMap.set(k1, s);
+                      const k2 = String(s.cap2 ?? '').trim().toUpperCase();
+                      if (k2 && !cap2Map.has(k2)) cap2Map.set(k2, s);
+                    }
+                    const thucCap1Direct = new Map<string, number>();
+                    for (const x of dmThuc) {
+                      const k1 = String(x.cap1 ?? '').trim().toUpperCase();
+                      if (k1) thucCap1Direct.set(k1, (thucCap1Direct.get(k1) ?? 0) + Number(thucPerMa[x.ma_thuc] ?? 0));
+                    }
                     const rows = dmThuc.filter((d) => !qTon || d.ma_thuc.toLowerCase().includes(qTon.toLowerCase()) || d.ten_thuc.toLowerCase().includes(qTon.toLowerCase()) || d.cap1.toLowerCase().includes(qTon.toLowerCase()) || d.cap2.toLowerCase().includes(qTon.toLowerCase())).slice(0, 600);
                     return rows.map((d) => {
-                      const s = capMap.get(d.cap1);
-                      const ton_thue1 = s?.ton_thue1 ?? 0;
-                      const ton_thue2 = d.cap2 ? (s?.ton_thue2 ?? '—') : '—';
-                      const ton_thuc1 = s?.ton_thuc1 ?? 0;
-                      const ton_thuc2 = d.cap2 ? (s?.ton_thuc2 ?? 0) : '—';
-                      const tonThuc2Val = ton_thuc2 === '—' ? null : Number(ton_thuc2);
-                      const thua1 = Number(ton_thue1) - Number(ton_thuc1 || 0);
-                      const tonThue2Num = ton_thue2 === '—' ? null : Number(ton_thue2);
-                      const tonThuc2Num = tonThuc2Val === null ? null : Number(tonThuc2Val);
-                      const thua2 = tonThue2Num != null && tonThuc2Val != null ? tonThue2Num - (tonThuc2Num ?? 0) : 0;
-                      return <tr key={d.ma_thuc} className="border-t border-slate-100 hover:bg-slate-50"><td className="px-2 py-1 font-mono">{d.ma_thuc}</td><td className="px-2 py-1 max-w-[280px] truncate" title={d.ten_thuc}>{d.ten_thuc}</td><td className="px-2 py-1 font-mono">{d.cap1 || '—'}</td><td className="px-2 py-1 font-mono text-[11px]">{d.cap2 || '—'}</td><td className="px-2 py-1 text-right tabular-nums">{fmt(ton_thue1)}</td><td className="px-2 py-1 text-right tabular-nums">{fmt(ton_thuc1)}</td><td className={`px-2 py-1 text-right font-bold tabular-nums ${thua1 > 0 ? 'text-emerald-600 bg-emerald-50' : thua1 < 0 ? 'text-red-600 bg-red-50' : ''}`}>{thua1 > 0 ? `+${fmt(thua1)}` : fmt(thua1)}</td><td className="px-2 py-1 text-right tabular-nums">{ton_thue2 === '—' ? '—' : fmt(ton_thue2 as number)}</td><td className="px-2 py-1 text-right tabular-nums">{tonThuc2Val === null ? '—' : fmt(tonThuc2Val as number)}</td><td className={`px-2 py-1 text-right font-bold tabular-nums ${d.cap2 ? (thua2 > 0 ? 'text-emerald-600 bg-emerald-50' : thua2 < 0 ? 'text-red-600 bg-red-50' : '') : ''}`}>{!d.cap2 ? '—' : thua2 > 0 ? `+${fmt(thua2)}` : fmt(thua2)}</td></tr>;
+                      const k1 = String(d.cap1 ?? '').trim().toUpperCase();
+                      const k2 = String(d.cap2 ?? '').trim().toUpperCase();
+                      const s = k1 ? capMap.get(k1) : undefined;
+                      const s2 = k2 ? cap2Map.get(k2) : undefined;
+                      const ton_thue1 = Number(s?.ton_thue1 ?? 0);
+                      const ton_thuc1 = s ? Number(s.ton_thuc1 ?? 0) : k1 ? (thucCap1Direct.get(k1) ?? 0) : Number(thucPerMa[d.ma_thuc] ?? 0);
+                      const thua1 = ton_thue1 - ton_thuc1;
+                      const hasT2 = Boolean(k2) && s2?.ton_thue2 != null && s2.ton_thue2 !== '—';
+                      const hasR2 = Boolean(k2) && s2?.ton_thuc2 != null && s2.ton_thuc2 !== '—';
+                      const thua2 = hasT2 && hasR2 ? Number(s2!.ton_thue2) - Number(s2!.ton_thuc2) : null;
+                      return <tr key={d.ma_thuc} className="border-t border-slate-100 hover:bg-slate-50"><td className="px-2 py-1 font-mono">{d.ma_thuc}</td><td className="px-2 py-1 max-w-[280px] truncate" title={d.ten_thuc}>{d.ten_thuc}</td><td className="px-2 py-1 font-mono">{d.cap1 || '—'}</td><td className="px-2 py-1 font-mono text-[11px]">{d.cap2 || '—'}</td><td className="px-2 py-1 text-right tabular-nums">{fmt(ton_thue1)}</td><td className="px-2 py-1 text-right tabular-nums">{fmt(ton_thuc1)}</td><td className={`px-2 py-1 text-right font-bold tabular-nums ${thua1 > 0 ? 'text-emerald-600 bg-emerald-50' : thua1 < 0 ? 'text-red-600 bg-red-50' : ''}`}>{thua1 > 0 ? `+${fmt(thua1)}` : fmt(thua1)}</td><td className="px-2 py-1 text-right tabular-nums">{hasT2 ? fmt(s2!.ton_thue2 as number) : '—'}</td><td className="px-2 py-1 text-right tabular-nums">{hasR2 ? fmt(s2!.ton_thuc2 as number) : '—'}</td><td className={`px-2 py-1 text-right font-bold tabular-nums ${thua2 == null || thua2 === 0 ? '' : thua2 > 0 ? 'text-emerald-600 bg-emerald-50' : 'text-red-600 bg-red-50'}`}>{thua2 == null ? '—' : thua2 > 0 ? `+${fmt(thua2)}` : fmt(thua2)}</td></tr>;
                     });
                   })()}</tbody>
                 </table>
@@ -1122,9 +1284,28 @@ function Screen() {
         {tab === 'goiy' && (
           <div className="space-y-4">
             <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <div className="flex flex-wrap gap-2">
-                <button onClick={() => setOpt(1)} className={`rounded-full px-3 py-1 text-xs font-semibold ${opt === 1 ? 'bg-[#1e3a8a] text-white' : 'bg-white ring-1 ring-slate-200'}`}>Gợi ý theo tồn</button>
-                <button onClick={() => setOpt(3)} className={`rounded-full px-3 py-1 text-xs font-semibold ${opt === 3 ? 'bg-[#1e3a8a] text-white' : 'bg-white ring-1 ring-slate-200'}`}>Gợi ý theo khách</button>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-2">
+                  <button onClick={() => setOpt(1)} className={`rounded-full px-3 py-1 text-xs font-semibold ${opt === 1 ? 'bg-[#1e3a8a] text-white' : 'bg-white ring-1 ring-slate-200'}`}>Gợi ý theo tồn</button>
+                  <button onClick={() => setOpt(3)} className={`rounded-full px-3 py-1 text-xs font-semibold ${opt === 3 ? 'bg-[#1e3a8a] text-white' : 'bg-white ring-1 ring-slate-200'}`}>Gợi ý theo khách</button>
+                </div>
+                <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 text-xs">
+                  <span className="px-2 font-semibold text-slate-600">Kho xuất:</span>
+                  <button
+                    type="button"
+                    onClick={() => setGoiyKho('HN')}
+                    className={`rounded-md px-2.5 py-1 font-bold transition ${goiyKho === 'HN' ? 'bg-[#1e3a8a] text-white shadow' : 'text-slate-600 hover:bg-white'}`}
+                  >
+                    Hà Nội (HN)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGoiyKho('HCM')}
+                    className={`rounded-md px-2.5 py-1 font-bold transition ${goiyKho === 'HCM' ? 'bg-teal-600 text-white shadow' : 'text-slate-600 hover:bg-white'}`}
+                  >
+                    TP.HCM (HCM)
+                  </button>
+                </div>
               </div>
               {opt !== 3 && (
                 <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -1310,7 +1491,7 @@ function Screen() {
               <div className="mt-3 flex justify-end">
                 {(() => {
                   const canSaveInv = inv.some((x) => x.ma && parseDot(x.sl) > 0) && tongCalc > 0;
-                  const disabled = !canSaveInv || savingInv || savedInv;
+                  const disabled = !canSaveInv || savingInv || savedInv || soTonLoading;
                   const cls = savedInv
                     ? 'bg-emerald-100 text-emerald-700 cursor-not-allowed'
                     : savingInv
@@ -1324,7 +1505,7 @@ function Screen() {
                       disabled={disabled}
                       className={`rounded-lg px-5 py-2 text-sm font-bold transition ${cls}`}
                     >
-                      {savingInv ? '⏳ Đang lưu & xuất...' : savedInv ? '✓ Đã lưu & xuất' : '💾 Lưu & Xuất Excel/CSV (MISA)'}
+                      {savingInv ? '⏳ Đang lưu & xuất...' : savedInv ? `✓ Đã lưu & xuất (${goiyKho})` : `💾 Lưu & Xuất Excel — Kho ${goiyKho === 'HCM' ? 'TP.HCM' : 'Hà Nội'}`}
                     </button>
                   );
                 })()}
@@ -1334,7 +1515,7 @@ function Screen() {
         )}
 
         {tab === 'ls' && (
-          <LsHistory ls={ls} />
+          <LsHistory ls={ls} khoFilter={lsKho} onKhoFilterChange={setLsKho} />
         )}
 
         {tab === 'amis' && (
@@ -1481,19 +1662,50 @@ function Screen() {
   );
 }
 
-function LsHistory({ ls }: { ls: any[] }) {
+function LsHistory({
+  ls,
+  khoFilter,
+  onKhoFilterChange,
+}: {
+  ls: any[];
+  khoFilter: 'ALL' | 'HN' | 'HCM';
+  onKhoFilterChange: (k: 'ALL' | 'HN' | 'HCM') => void;
+}) {
   const [sel, setSel] = useState<any | null>(null);
   return (
     <>
       <div className="rounded-xl border border-slate-200 bg-white p-4">
-        <b className="text-sm text-[#0f2a4a]">Lịch sử đã Lưu & Xuất</b>
-        <p className="mt-1 text-[11px] text-slate-500">Bấm vào 1 dòng để xem chi tiết — chỉ xem, không cho xóa (đã lưu rồi).</p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <b className="text-sm text-[#0f2a4a]">Lịch sử đã Lưu & Xuất</b>
+            <p className="mt-0.5 text-[11px] text-slate-500">Bấm vào 1 dòng để xem chi tiết — chỉ xem, không cho xóa (đã lưu rồi).</p>
+          </div>
+          <div className="flex gap-1 rounded-lg bg-slate-100 p-1 text-xs">
+            <button type="button" onClick={() => onKhoFilterChange('ALL')} className={`rounded-md px-2.5 py-1 font-bold ${khoFilter === 'ALL' ? 'bg-slate-800 text-white shadow' : 'text-slate-600 hover:bg-white'}`}>Tất cả</button>
+            <button type="button" onClick={() => onKhoFilterChange('HN')} className={`rounded-md px-2.5 py-1 font-bold ${khoFilter === 'HN' ? 'bg-[#1e3a8a] text-white shadow' : 'text-slate-600 hover:bg-white'}`}>Hà Nội (HN)</button>
+            <button type="button" onClick={() => onKhoFilterChange('HCM')} className={`rounded-md px-2.5 py-1 font-bold ${khoFilter === 'HCM' ? 'bg-teal-600 text-white shadow' : 'text-slate-600 hover:bg-white'}`}>TP.HCM (HCM)</button>
+          </div>
+        </div>
         <div className="mt-3 overflow-auto rounded-lg border border-slate-200">
           <table className="w-full text-xs">
-            <thead><tr className="bg-slate-50 text-left text-slate-600"><th className="px-3 py-2 whitespace-nowrap w-[150px]">Thời gian</th><th className="px-3 py-2">Loại</th><th className="px-3 py-2">Tên khách hàng</th><th className="px-3 py-2 text-right">Tổng đã VAT</th><th className="px-3 py-2 text-right">Dòng</th></tr></thead>
-            <tbody>{ls.map((r: any) => (
-              <tr key={r.id} onClick={() => setSel(r)} className="cursor-pointer border-t border-slate-100 hover:bg-slate-50"><td className="px-3 py-2 whitespace-nowrap text-xs">{new Date(r.created_at).toLocaleString('vi-VN')}</td><td className="px-3 py-2"><span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${r.khach_ma ? 'bg-sky-100 text-sky-700' : 'bg-slate-100 text-slate-600'}`}>{r.khach_ma ? 'Theo khách' : 'Theo hàng'}</span></td><td className="px-3 py-2">{r.khach_ten ? `${r.khach_ma} - ${r.khach_ten}` : r.khach_ma ? r.khach_ma : '—'}</td><td className="px-3 py-2 text-right tabular-nums font-semibold">{fmt(r.tong_vat)}</td><td className="px-3 py-2 text-right">{Array.isArray(r.dong) ? r.dong.length : '—'}</td></tr>
-            ))}{!ls.length && <tr><td colSpan={5} className="px-3 py-6 text-center text-slate-500">Chưa có lịch sử</td></tr>}</tbody>
+            <thead><tr className="bg-slate-50 text-left text-slate-600"><th className="px-3 py-2 whitespace-nowrap w-[150px]">Thời gian</th><th className="px-3 py-2">Kho</th><th className="px-3 py-2">Loại</th><th className="px-3 py-2">Tên khách hàng</th><th className="px-3 py-2 text-right">Tổng đã VAT</th><th className="px-3 py-2 text-right">Dòng</th></tr></thead>
+            <tbody>{ls.map((r: any) => {
+              const k = String(r.kho || 'HN').toUpperCase();
+              return (
+                <tr key={r.id} onClick={() => setSel(r)} className="cursor-pointer border-t border-slate-100 hover:bg-slate-50">
+                  <td className="px-3 py-2 whitespace-nowrap text-xs">{new Date(r.created_at).toLocaleString('vi-VN')}</td>
+                  <td className="px-3 py-2">
+                    <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${k === 'HCM' ? 'bg-teal-100 text-teal-800' : 'bg-blue-100 text-blue-800'}`}>
+                      {k === 'HCM' ? 'TP.HCM' : 'Hà Nội'}
+                    </span>
+                  </td>
+                  <td className="px-3 py-2"><span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${r.khach_ma ? 'bg-sky-100 text-sky-700' : 'bg-slate-100 text-slate-600'}`}>{r.khach_ma ? 'Theo khách' : 'Theo hàng'}</span></td>
+                  <td className="px-3 py-2">{r.khach_ten ? `${r.khach_ma} - ${r.khach_ten}` : r.khach_ma ? r.khach_ma : '—'}</td>
+                  <td className="px-3 py-2 text-right tabular-nums font-semibold">{fmt(r.tong_vat)}</td>
+                  <td className="px-3 py-2 text-right">{Array.isArray(r.dong) ? r.dong.length : '—'}</td>
+                </tr>
+              );
+            })}{!ls.length && <tr><td colSpan={6} className="px-3 py-6 text-center text-slate-500">Chưa có lịch sử</td></tr>}</tbody>
           </table>
         </div>
       </div>
@@ -1502,7 +1714,7 @@ function LsHistory({ ls }: { ls: any[] }) {
           <button aria-label="Đóng" onClick={() => setSel(null)} className="absolute inset-0 bg-black/40" />
           <div role="dialog" className="relative max-h-[85vh] w-full max-w-3xl overflow-hidden rounded-xl bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
-              <b className="text-sm text-[#0f2a4a]">Chi tiết hóa đơn — {new Date(sel.created_at).toLocaleString('vi-VN')} {sel.khach_ma ? `· ${sel.khach_ma}${sel.khach_ten ? ` - ${sel.khach_ten}` : ''}` : ''} · Tổng đã VAT {fmt(sel.tong_vat)}đ</b>
+              <b className="text-sm text-[#0f2a4a]">Chi tiết hóa đơn — Kho {String(sel.kho || 'HN').toUpperCase() === 'HCM' ? 'TP.HCM' : 'Hà Nội'} · {new Date(sel.created_at).toLocaleString('vi-VN')} {sel.khach_ma ? `· ${sel.khach_ma}${sel.khach_ten ? ` - ${sel.khach_ten}` : ''}` : ''} · Tổng đã VAT {fmt(sel.tong_vat)}đ</b>
               <button onClick={() => setSel(null)} className="grid h-7 w-7 place-items-center rounded-md text-slate-500 hover:bg-slate-100">×</button>
             </div>
             <div className="overflow-auto p-4" style={{ maxHeight: '65vh' }}>

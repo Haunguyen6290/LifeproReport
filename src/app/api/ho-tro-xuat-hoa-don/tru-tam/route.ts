@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { checkInvoicePerm, fetchAllRows, getInvoiceAdmin, isValidIsoDate, todayVN } from '@/lib/ho-tro-xuat-hoa-don/server';
+import { checkInvoicePerm, fetchAllRows, getInvoiceAdmin, isValidIsoDate, parseKho, todayVN } from '@/lib/ho-tro-xuat-hoa-don/server';
 import { parseDot } from '@/lib/ho-tro-xuat-hoa-don/calc';
+
+const ALL_KHOS = ['HN', 'HCM'] as const;
 
 export async function GET(req: NextRequest) {
   const perm = await checkInvoicePerm(req);
@@ -8,25 +10,49 @@ export async function GET(req: NextRequest) {
 
   const sp = new globalThis.URL(req.url).searchParams;
   const ngay = (sp.get('ngay') || todayVN()).trim();
+  const kho = parseKho(sp.get('kho'), true);
   if (!isValidIsoDate(ngay)) {
     return NextResponse.json({ error: 'Ngày không hợp lệ' }, { status: 400 });
   }
+  if (!kho) {
+    return NextResponse.json({ error: 'Kho không hợp lệ (HN / HCM / ALL)' }, { status: 400 });
+  }
 
   const db = getInvoiceAdmin();
-  const [hdRes, dmRes] = await Promise.all([
-    fetchAllRows<{ dong: any[] | null }>((from, to) =>
-      db.from('hoa_don_xuat').select('dong').eq('ngay', ngay).range(from, to),
-    ),
-    fetchAllRows<{ ma_thue: string; cap1: string | null; cap2: string | null }>((from, to) =>
-      db.from('dm_thue').select('ma_thue,cap1,cap2').range(from, to),
-    ),
-  ]);
-
-  if (hdRes.error) return NextResponse.json({ error: hdRes.error.message }, { status: 500 });
+  const dmRes = await fetchAllRows<{ ma_thue: string; cap1: string | null; cap2: string | null }>((from, to) =>
+    db.from('dm_thue').select('ma_thue,cap1,cap2').range(from, to),
+  );
   if (dmRes.error) return NextResponse.json({ error: dmRes.error.message }, { status: 500 });
 
+  const hdRows: { dong: any[] | null }[] = [];
+  if (kho !== 'ALL') {
+    const hdRes = await fetchAllRows<{ dong: any[] | null }>((from, to) =>
+      db.from('hoa_don_xuat').select('dong').eq('ngay', ngay).eq('kho', kho).range(from, to),
+    );
+    if (hdRes.error) return NextResponse.json({ error: hdRes.error.message }, { status: 500 });
+    hdRows.push(...hdRes.data);
+  } else {
+    // ALL mode: trừ tạm đúng theo ngày tồn mới nhất <= ngay của riêng từng kho
+    for (const k of ALL_KHOS) {
+      const { data: latest } = await db
+        .from('ton_thue_ngay')
+        .select('ngay')
+        .eq('kho', k)
+        .lte('ngay', ngay)
+        .order('ngay', { ascending: false })
+        .limit(1);
+      const effNgay = (latest?.[0] as { ngay?: string } | undefined)?.ngay;
+      if (!effNgay) continue;
+      const hdRes = await fetchAllRows<{ dong: any[] | null }>((from, to) =>
+        db.from('hoa_don_xuat').select('dong').eq('ngay', effNgay).eq('kho', k).range(from, to),
+      );
+      if (hdRes.error) return NextResponse.json({ error: hdRes.error.message }, { status: 500 });
+      hdRows.push(...hdRes.data);
+    }
+  }
+
   const sumByMa = new Map<string, number>();
-  for (const r of hdRes.data) {
+  for (const r of hdRows) {
     for (const d of (r.dong ?? []) as any[]) {
       const ma = String(d.ma ?? '').trim();
       const sl = parseDot(d.sl);
@@ -55,6 +81,7 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     ngay,
+    kho,
     byMa: Object.fromEntries(sumByMa),
     byCap: Object.fromEntries(sumByCap),
     byCap2: Object.fromEntries(sumByCap2),

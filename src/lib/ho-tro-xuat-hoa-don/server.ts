@@ -17,6 +17,24 @@ export function isValidIsoDate(s: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(s);
 }
 
+export type InvoiceKho = 'HN' | 'HCM';
+export type InvoiceKhoFilter = InvoiceKho | 'ALL';
+
+export function parseKho(raw: unknown, allowAll = false): InvoiceKhoFilter | null {
+  const v = String(raw ?? '').trim().toUpperCase();
+  if (!v) return 'HN';
+  if (v === 'HN' || v === 'HCM') return v;
+  if (allowAll && v === 'ALL') return 'ALL';
+  return null;
+}
+
+export function khoLabel(kho: string): string {
+  const k = String(kho || 'HN').toUpperCase();
+  if (k === 'HCM') return 'TP.HCM (HCM)';
+  if (k === 'ALL') return 'Gộp chung (HN + HCM)';
+  return 'Hà Nội (HN)';
+}
+
 export async function checkInvoicePerm(req: NextRequest): Promise<{ ok: boolean; userId?: string; perms?: string[] }> {
   const token = (req.headers.get('authorization') ?? '').replace(/^Bearer /i, '').trim();
   if (!token) return { ok: false };

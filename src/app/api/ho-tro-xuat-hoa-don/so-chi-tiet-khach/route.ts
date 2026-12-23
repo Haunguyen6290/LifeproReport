@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { checkInvoicePerm, fetchAllRows, getInvoiceAdmin, isValidIsoDate } from '@/lib/ho-tro-xuat-hoa-don/server';
+import { checkInvoicePerm, fetchAllRows, getInvoiceAdmin, isValidIsoDate, parseKho } from '@/lib/ho-tro-xuat-hoa-don/server';
+import { parseDot } from '@/lib/ho-tro-xuat-hoa-don/calc';
 import { normMaKH } from '@/lib/makh';
 
 export async function GET(req: NextRequest) {
@@ -11,9 +12,13 @@ export async function GET(req: NextRequest) {
   const maKh = normMaKH(maKhRaw);
   const tu = sp.get('tu')?.trim() ?? '';
   const den = sp.get('den')?.trim() ?? '';
+  const kho = parseKho(sp.get('kho'), false);
   if (!maKh) return NextResponse.json({ error: 'Thiếu ma_kh' }, { status: 400 });
   if (!isValidIsoDate(tu) || !isValidIsoDate(den)) {
     return NextResponse.json({ error: 'Từ/đến ngày không hợp lệ (YYYY-MM-DD)' }, { status: 400 });
+  }
+  if (!kho || kho === 'ALL') {
+    return NextResponse.json({ error: 'Kho phải là HN hoặc HCM' }, { status: 400 });
   }
 
   const db = getInvoiceAdmin();
@@ -42,17 +47,17 @@ export async function GET(req: NextRequest) {
   }
   const list = [...agg.values()].sort((a, b) => b.tt - a.tt).slice(0, 30);
 
-  // Xác định ngày tồn hiệu lực — fallback nearest nếu ngày den chưa có tồn
+  // Xác định ngày tồn hiệu lực theo đúng kho — fallback nearest nếu ngày den chưa có tồn
   let ngayEff = den;
   {
-    const { data: chk } = await db.from('ton_thue_ngay').select('ngay').eq('ngay', ngayEff).limit(1);
+    const { data: chk } = await db.from('ton_thue_ngay').select('ngay').eq('ngay', ngayEff).eq('kho', kho).limit(1);
     if (!chk?.length) {
-      const { data: near } = await db.from('ton_thue_ngay').select('ngay').order('ngay', { ascending: false }).limit(1);
+      const { data: near } = await db.from('ton_thue_ngay').select('ngay').eq('kho', kho).order('ngay', { ascending: false }).limit(1);
       if (near?.[0]?.ngay) ngayEff = String((near[0] as { ngay: string }).ngay);
     }
   }
 
-  const [dmThueRes, dmThucRes, tThueRes, tThucRes] = await Promise.all([
+  const [dmThueRes, dmThucRes, tThueRes, tThucRes, hdRes] = await Promise.all([
     fetchAllRows<{ ma_thue: string; ten_thue: string; cap1: string | null; cap2: string | null }>((from, to) =>
       db.from('dm_thue').select('ma_thue,ten_thue,cap1,cap2').range(from, to),
     ),
@@ -60,20 +65,46 @@ export async function GET(req: NextRequest) {
       db.from('dm_thuc').select('ma_thuc,cap1,cap2').range(from, to),
     ),
     fetchAllRows<{ ma_thue: string; sl_ton: number | null }>((from, to) =>
-      db.from('ton_thue_ngay').select('ma_thue,sl_ton').eq('ngay', ngayEff).range(from, to),
+      db.from('ton_thue_ngay').select('ma_thue,sl_ton').eq('ngay', ngayEff).eq('kho', kho).range(from, to),
     ),
     fetchAllRows<{ ma_thuc: string; sl_kha_dung: number | null }>((from, to) =>
-      db.from('ton_thuc_ngay').select('ma_thuc,sl_kha_dung').eq('ngay', ngayEff).range(from, to),
+      db.from('ton_thuc_ngay').select('ma_thuc,sl_kha_dung').eq('ngay', ngayEff).eq('kho', kho).range(from, to),
+    ),
+    fetchAllRows<{ dong: any[] | null }>((from, to) =>
+      db.from('hoa_don_xuat').select('dong').eq('ngay', ngayEff).eq('kho', kho).range(from, to),
     ),
   ]);
 
-  const err = dmThueRes.error || dmThucRes.error || tThueRes.error || tThucRes.error;
+  const err = dmThueRes.error || dmThucRes.error || tThueRes.error || tThucRes.error || hdRes.error;
   if (err) return NextResponse.json({ error: err.message }, { status: 500 });
 
   const capMap = new Map(dmThueRes.data.map((d) => [String(d.cap1 || '').trim().toUpperCase(), d] as const));
   const capByMaThuc = new Map(dmThucRes.data.map((d) => [d.ma_thuc, d] as const));
+  const cap1ByMaThue = new Map<string, string>();
+  const cap2ByMaThue = new Map<string, string>();
+  for (const d of dmThueRes.data) {
+    const c1 = String(d.cap1 || '').trim().toUpperCase();
+    const c2 = String(d.cap2 || '').trim().toUpperCase();
+    if (c1) cap1ByMaThue.set(d.ma_thue, c1);
+    if (c2) cap2ByMaThue.set(d.ma_thue, c2);
+  }
+
   const thueByMa = new Map(tThueRes.data.map((r) => [r.ma_thue, Number(r.sl_ton ?? 0)]));
   const thucByMa = new Map(tThucRes.data.map((r) => [r.ma_thuc, Number(r.sl_kha_dung ?? 0)]));
+
+  const truByCap1 = new Map<string, number>();
+  const truByCap2 = new Map<string, number>();
+  for (const h of hdRes.data) {
+    for (const d of (h.dong ?? []) as any[]) {
+      const ma = String(d.ma ?? '').trim();
+      const sl = parseDot(d.sl);
+      if (!ma || sl <= 0) continue;
+      const c1 = cap1ByMaThue.get(ma);
+      if (c1) truByCap1.set(c1, (truByCap1.get(c1) ?? 0) + sl);
+      const c2 = cap2ByMaThue.get(ma);
+      if (c2) truByCap2.set(c2, (truByCap2.get(c2) ?? 0) + sl);
+    }
+  }
 
   const thucCap = new Map<string, number>();
   const thucCap2 = new Map<string, number>();
@@ -103,9 +134,9 @@ export async function GET(req: NextRequest) {
       const thue = cap1U ? (capMap.get(cap1U) ?? null) : null;
       const ma_thue = thue?.ma_thue ?? x.ma_vt;
       const ten_thue = thue?.ten_thue ?? x.ten_vt;
-      const ton_thue1 = cap1U ? (capThue.get(cap1U) ?? 0) : 0;
+      const ton_thue1 = cap1U ? Math.max(0, (capThue.get(cap1U) ?? 0) - (truByCap1.get(cap1U) ?? 0)) : 0;
       const ton_thuc1 = cap1U ? (thucCap.get(cap1U) ?? 0) : 0;
-      const ton_thue2 = cap2U ? (capThue2.get(cap2U) ?? 0) : '—';
+      const ton_thue2 = cap2U ? Math.max(0, (capThue2.get(cap2U) ?? 0) - (truByCap2.get(cap2U) ?? 0)) : '—';
       const ton_thuc2 = cap2U ? (thucCap2.get(cap2U) ?? 0) : '—';
       const cleanTenThuc = String(x.ten_vt ?? '').replace(/^\s*\[[^\]]*\]\s*/, '').trim() || String(x.ten_vt ?? '');
       return {
