@@ -48,6 +48,8 @@ function Screen() {
   // Ton
   type NeedCapItem = { ma: string; ten: string; sl: number; cap1: string; cap2: string; isNew: boolean };
   type UnmatchedCapItem = { cap1: string; count: number; totalSl: number; sampleMa: string };
+  type DetectedColumnInfo = { role: string; colIndex: number; colLetter: string; headerText: string };
+  type TonAnomaly = { ma: string; ten: string; sl: number };
   type TonPreview = {
     kind: 'thue' | 'thuc';
     ngay: string;
@@ -61,6 +63,12 @@ function Screen() {
     cap1List?: string[];
     cap2List?: string[];
     existingInvoicesCount: number;
+    detectedHeaderRow?: number;
+    detectedColumns?: DetectedColumnInfo[];
+    hasTenCol?: boolean;
+    sampleRows?: { ma: string; ten: string; sl: number }[];
+    anomalies?: TonAnomaly[];
+    anomaliesTotal?: number;
   };
   const [soTon, setSoTon] = useState<SoTonRow[]>([]);
   const [qTon, setQTon] = useState('');
@@ -882,6 +890,57 @@ function Screen() {
                       </div>
                     </div>
 
+                    {tonPreview.detectedColumns && tonPreview.detectedColumns.length > 0 && (
+                      <div className="rounded-lg border border-sky-200 bg-white px-3 py-2 text-xs text-slate-700 space-y-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="font-semibold text-sky-900">
+                            ✓ Đã khớp theo tên cột (dòng #{tonPreview.detectedHeaderRow}):
+                          </span>
+                          {tonPreview.detectedColumns.map((col) => (
+                            <span key={col.role} className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 text-[11px]">
+                              <b className="text-[#0f2a4a]">{col.role}</b> = &quot;{col.headerText}&quot; <span className="font-mono text-sky-700">({col.colLetter})</span>
+                            </span>
+                          ))}
+                          {tonPreview.hasTenCol === false && (
+                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800">
+                              File không có cột Tên → giữ nguyên tên cũ trong Danh mục
+                            </span>
+                          )}
+                        </div>
+                        {tonPreview.sampleRows && tonPreview.sampleRows.length > 0 && (
+                          <div className="text-[11px] text-slate-500">
+                            Mẫu 3 dòng đầu:{' '}
+                            {tonPreview.sampleRows.map((s, idx) => (
+                              <span key={s.ma} className="mr-2">
+                                {idx > 0 ? '· ' : ''}
+                                <code className="font-mono text-slate-700">{s.ma}</code> = <b>{fmt(s.sl)}</b>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {tonPreview.anomaliesTotal && tonPreview.anomaliesTotal > 0 ? (
+                      <div className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-900 space-y-1">
+                        <div className="font-bold">
+                          🚨 Cảnh báo: Phát hiện {tonPreview.anomaliesTotal} mã có số lượng bất thường (&gt; 100.000 hoặc số thập phân lớn — nghi nhầm cột tiền)! Kiểm tra kỹ trước khi bấm lưu:
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {(tonPreview.anomalies ?? []).slice(0, 6).map((a) => (
+                            <span key={a.ma} className="rounded bg-white px-2 py-0.5 font-mono text-[11px] text-red-700 ring-1 ring-red-200">
+                              {a.ma}: <b>{a.sl.toLocaleString('vi-VN')}</b>
+                            </span>
+                          ))}
+                          {tonPreview.anomaliesTotal > 6 && (
+                            <span className="rounded bg-red-100 px-2 py-0.5 text-[11px] font-semibold text-red-800">
+                              …và {tonPreview.anomaliesTotal - 6} mã khác
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ) : null}
+
                     {tonPreview.kind === 'thue' && tonPreview.existingInvoicesCount > 0 && (
                       <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
                         ⚠ Ngày {fmtD(tonPreview.ngay)} hiện đang có <b>{tonPreview.existingInvoicesCount}</b> hóa đơn trừ tạm. Xác nhận lưu tồn thuế mới sẽ reset sạch danh sách trừ tạm ngày này.
@@ -1187,8 +1246,8 @@ function Screen() {
                           const s2 = d && d.cap2 ? soTon.find((s) => String(s.cap2 || '').toUpperCase() === String(d.cap2 || '').toUpperCase()) : null;
                           const th2 = s2 && s2.ton_thue2 !== '—' && s2.ton_thue2 != null ? Number(s2.ton_thue2) - Number(s2.ton_thuc2 ?? 0) : null;
                           return <>
-                            <td className={`px-2 py-1 text-right tabular-nums text-[11px] font-bold ${th1 == null ? '' : th1 > 0 ? 'text-emerald-600 bg-emerald-50' : th1 < 0 ? 'text-red-600 bg-red-50' : ''}`}>{th1 == null ? '—' : th1 > 0 ? `+${th1}` : String(th1)}</td>
-                            <td className={`px-2 py-1 text-right tabular-nums text-[11px] font-bold ${th2 == null || th2 === 0 ? '' : th2 > 0 ? 'text-emerald-600 bg-emerald-50' : th2 < 0 ? 'text-red-600 bg-red-50' : ''}`}>{th2 == null ? '—' : th2 === 0 ? '0' : th2 > 0 ? `+${th2}` : String(th2)}</td>
+                            <td className={`px-2 py-1 text-right tabular-nums text-[11px] font-bold ${th1 == null ? '' : th1 > 0 ? 'text-emerald-600 bg-emerald-50' : th1 < 0 ? 'text-red-600 bg-red-50' : ''}`}>{th1 == null ? '—' : th1 > 0 ? `+${fmt(th1)}` : fmt(th1)}</td>
+                            <td className={`px-2 py-1 text-right tabular-nums text-[11px] font-bold ${th2 == null || th2 === 0 ? '' : th2 > 0 ? 'text-emerald-600 bg-emerald-50' : th2 < 0 ? 'text-red-600 bg-red-50' : ''}`}>{th2 == null ? '—' : th2 === 0 ? '0' : th2 > 0 ? `+${fmt(th2)}` : fmt(th2)}</td>
                           </>;
                         })()}
                         <td className="px-2 py-1">

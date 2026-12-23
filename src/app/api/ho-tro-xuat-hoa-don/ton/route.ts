@@ -1,60 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import * as XLSX from 'xlsx';
 import { checkInvoicePerm, fetchAllRows, getInvoiceAdmin, isValidIsoDate, todayVN } from '@/lib/ho-tro-xuat-hoa-don/server';
+import { parseTKByHeader, parseTongHopByHeader } from '@/lib/ho-tro-xuat-hoa-don/ton-parser';
 
-// Tong hop: A(1)=ma_thuc, L(12)=sl_kha_dung ; TK: B(2)=ma_thue, C3=ten, D4=sl, F6=gia, G7=vat
-function parseTongHop(raw: unknown[][]): { ma: string; ten: string; sl: number }[] {
-  const byMa = new Map<string, { ma: string; ten: string; sl: number }>();
-  for (let r = 0; r < raw.length; r++) {
-    const row = raw[r] as any[];
-    if (!row || r < 7) continue;
-    const a = row[0] != null ? String(row[0]).replace(/^'/, '').trim() : '';
-    if (!a || a === 'Mã số' || a === '1' || a === 'LIFE PRO' || a.toLowerCase().includes('tổng')) continue;
-    const ten = row[1] != null ? String(row[1]).replace(/^'/, '').trim() : a;
-    const slRaw = row[11]; // L = index 11
-    const sl = slRaw == null || slRaw === '' ? 0 : Number(String(slRaw).replace(/,/g, ''));
-    const slNum = isNaN(sl) ? 0 : sl;
-    const key = a.toUpperCase();
-    const prev = byMa.get(key);
-    if (prev) {
-      prev.sl += slNum;
-      if (ten && prev.ten === prev.ma) prev.ten = ten;
-    } else {
-      byMa.set(key, { ma: a, ten: ten || a, sl: slNum });
-    }
-  }
-  return [...byMa.values()];
-}
-
-function parseTK(raw: unknown[][]): { ma: string; ten: string; sl: number; gia: number; vat: number }[] {
-  const byMa = new Map<string, { ma: string; ten: string; sl: number; gia: number; vat: number }>();
-  for (let r = 0; r < raw.length; r++) {
-    const row = raw[r] as any[];
-    if (!row || r < 3) continue; // header rows 1-3
-    const b = row[1] != null ? String(row[1]).replace(/^'/, '').trim() : '';
-    if (!b || b === 'Mã') continue;
-    const ten = row[2] != null ? String(row[2]).replace(/^'/, '').trim() : '';
-    const sl = Number(row[3] ?? 0);
-    const gia = Math.round(Number(row[5] ?? 0));
-    const vatRaw = row[6] != null ? String(row[6]).replace(/^'/, '').trim() : '10';
-    const vat = parseInt(vatRaw, 10);
-    const vatNorm = [0, 5, 8, 10].includes(vat) ? vat : 10;
-    const slNum = isNaN(sl) ? 0 : sl;
-    const giaNum = isNaN(gia) ? 0 : gia;
-    const key = b.toUpperCase();
-    const prev = byMa.get(key);
-    if (prev) {
-      prev.sl += slNum;
-      if (ten) prev.ten = ten;
-      if (giaNum > 0) prev.gia = giaNum;
-    } else {
-      byMa.set(key, { ma: b, ten, sl: slNum, gia: giaNum, vat: vatNorm });
-    }
-  }
-  return [...byMa.values()];
-}
-
-type DmThueRow = { ma_thue: string; ten_thue: string | null; cap1: string | null; cap2: string | null };
+type DmThueRow = { ma_thue: string; ten_thue: string | null; cap1: string | null; cap2: string | null; gia_chua_vat: number | null; vat: number | null };
 type DmThucRow = { ma_thuc: string; ten_thuc: string | null; cap1: string | null; cap2: string | null };
 type CapAssign = { cap1?: string; cap2?: string };
 
@@ -119,7 +68,7 @@ export async function POST(req: NextRequest) {
     // Tải toàn bộ DM Thuế, DM Thực & DM Mã Tham Chiếu (dm_cap)
     const [dmThueRes, dmThucRes, dmCapRes] = await Promise.all([
       fetchAllRows<DmThueRow>((from, to) =>
-        db.from('dm_thue').select('ma_thue,ten_thue,cap1,cap2').range(from, to),
+        db.from('dm_thue').select('ma_thue,ten_thue,cap1,cap2,gia_chua_vat,vat').range(from, to),
       ),
       fetchAllRows<DmThucRow>((from, to) =>
         db.from('dm_thuc').select('ma_thuc,ten_thuc,cap1,cap2').range(from, to),
@@ -175,16 +124,26 @@ export async function POST(req: NextRequest) {
     }
 
     if (kind === 'thue') {
-      const parsed = parseTK(raw);
+      const parseRes = parseTKByHeader(raw);
+      if (!parseRes.ok) return NextResponse.json({ error: parseRes.error }, { status: 400 });
+      const parsed = parseRes.rows;
       if (!parsed.length) return NextResponse.json({ error: 'Không đọc được dòng nào từ file tồn thuế' }, { status: 400 });
 
       const existMap = new Map<string, DmThueRow>();
       for (const r of dmThueRes.data) existMap.set(r.ma_thue.trim().toUpperCase(), r);
 
-      // Chuẩn hóa mã trùng hoa/thường về đúng mã gốc trong DB
+      // Chuẩn hóa mã trùng hoa/thường về đúng mã gốc trong DB + giữ giá/VAT/tên cũ nếu file cắt bớt cột
       const rows = parsed.map((r) => {
         const ex = existMap.get(r.ma.toUpperCase());
-        return ex ? { ...r, ma: ex.ma_thue } : r;
+        const giaSafe = r.gia != null ? r.gia : Number(ex?.gia_chua_vat ?? 0);
+        const vatSafe = r.vat != null ? r.vat : Number(ex?.vat ?? 10);
+        return {
+          ma: ex ? ex.ma_thue : r.ma,
+          ten: r.ten,
+          sl: r.sl,
+          gia: giaSafe,
+          vat: vatSafe,
+        };
       });
 
       const otherCapSet = new Set(
@@ -241,6 +200,12 @@ export async function POST(req: NextRequest) {
           cap1List,
           cap2List,
           existingInvoicesCount: existingInvoicesCount ?? 0,
+          detectedHeaderRow: parseRes.headerRow,
+          detectedColumns: parseRes.columns,
+          hasTenCol: parseRes.hasTenCol,
+          sampleRows: parseRes.sampleRows,
+          anomalies: parseRes.anomalies,
+          anomaliesTotal: parseRes.anomaliesTotal,
         });
       }
 
@@ -254,7 +219,7 @@ export async function POST(req: NextRequest) {
           if (assign?.cap1) assignedCount++;
           return {
             ma_thue: r.ma,
-            ten_thue: r.ten,
+            ten_thue: r.ten || r.ma,
             gia_chua_vat: r.gia,
             vat: r.vat,
             ...(assign?.cap1 ? { cap1: assign.cap1 } : {}),
@@ -333,7 +298,9 @@ export async function POST(req: NextRequest) {
         capList,
       });
     } else {
-      const parsed = parseTongHop(raw);
+      const parseRes = parseTongHopByHeader(raw);
+      if (!parseRes.ok) return NextResponse.json({ error: parseRes.error }, { status: 400 });
+      const parsed = parseRes.rows;
       if (!parsed.length) return NextResponse.json({ error: 'Không đọc được dòng nào từ file tồn thực' }, { status: 400 });
 
       const existMap = new Map<string, DmThucRow>();
@@ -392,6 +359,12 @@ export async function POST(req: NextRequest) {
           cap1List,
           cap2List,
           existingInvoicesCount: 0,
+          detectedHeaderRow: parseRes.headerRow,
+          detectedColumns: parseRes.columns,
+          hasTenCol: parseRes.hasTenCol,
+          sampleRows: parseRes.sampleRows,
+          anomalies: parseRes.anomalies,
+          anomaliesTotal: parseRes.anomaliesTotal,
         });
       }
 
