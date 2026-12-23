@@ -222,8 +222,8 @@ export async function POST(req: NextRequest) {
             ten_thue: r.ten || r.ma,
             gia_chua_vat: r.gia,
             vat: r.vat,
-            ...(assign?.cap1 ? { cap1: assign.cap1 } : {}),
-            ...(assign?.cap2 ? { cap2: assign.cap2 } : {}),
+            cap1: assign?.cap1 || '',
+            cap2: assign?.cap2 || '',
           };
         });
       for (let i = 0; i < toInsertThue.length; i += 500) {
@@ -259,6 +259,8 @@ export async function POST(req: NextRequest) {
             ten_thue: tenSafe,
             gia_chua_vat: r.gia,
             vat: r.vat,
+            cap1: oldC1,
+            cap2: oldC2,
             updated_at: nowIso,
           });
         }
@@ -379,8 +381,8 @@ export async function POST(req: NextRequest) {
           return {
             ma_thuc: r.ma,
             ten_thuc: r.ten || r.ma,
-            ...(assign?.cap1 ? { cap1: assign.cap1 } : {}),
-            ...(assign?.cap2 ? { cap2: assign.cap2 } : {}),
+            cap1: assign?.cap1 || '',
+            cap2: assign?.cap2 || '',
           };
         });
       for (let i = 0; i < toInsertThuc.length; i += 500) {
