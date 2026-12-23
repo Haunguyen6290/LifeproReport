@@ -4,6 +4,7 @@ import { RequireAuth, useAuth } from '@/components/RequireAuth';
 import { AppSidebar } from '@/components/AppSidebar';
 import { supabase } from '@/lib/supabase/client';
 import { BoxDetailDialog } from '@/components/BoxDetailDialog';
+import { getPrimaryBoxLocations } from '@/lib/box-location';
 
 type Box = {
   id: string;
@@ -140,7 +141,7 @@ function BoxList() {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Tìm theo Serial..."
+            placeholder="Tìm theo Serial hoặc khu vực..."
             className="w-80 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm outline-none focus:border-[#1e3a8a]"
           />
           <button type="submit" className="rounded-md bg-[#1e3a8a] px-4 py-1.5 text-sm font-semibold text-white hover:bg-[#1e40af]">Tìm</button>
@@ -161,6 +162,7 @@ function BoxList() {
                 <th className="whitespace-nowrap border-b border-slate-200 px-3 py-2 font-bold">Android</th>
                 <th className="whitespace-nowrap border-b border-slate-200 px-3 py-2 font-bold">App Ver</th>
                 <th className="border-b border-slate-200 px-3 py-2 font-bold">Số Serial</th>
+                <th className="whitespace-nowrap border-b border-slate-200 px-3 py-2 font-bold">Khu vực</th>
                 <th className="whitespace-nowrap border-b border-slate-200 px-3 py-2 font-bold">Lần đầu</th>
                 <th className="whitespace-nowrap border-b border-slate-200 px-3 py-2 font-bold">Lần cuối</th>
                 <th className="whitespace-nowrap border-b border-slate-200 px-3 py-2 font-bold">Trạng thái</th>
@@ -195,6 +197,28 @@ function BoxList() {
                     })()}
                   </td>
                   <td className="px-3 py-2 font-mono text-xs text-slate-600">{box.serial_number || '—'}</td>
+                  <td className="whitespace-nowrap px-3 py-2 text-xs text-slate-700">
+                    {(() => {
+                      const loc = getPrimaryBoxLocations(box.metadata);
+                      if (!loc.summaryCity) return <span className="text-slate-400">—</span>;
+                      return (
+                        <div className="flex items-center gap-1.5" title={loc.summaryLabel || loc.summaryCity}>
+                          <span className="max-w-[140px] truncate font-medium">{loc.summaryCity}</span>
+                          {loc.summarySourceShort && (
+                            <span
+                              className={`inline-flex items-center rounded px-1 py-0.5 text-[10px] font-semibold ${
+                                loc.summarySource === 'gps'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              {loc.summarySourceShort}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </td>
                   <td className="whitespace-nowrap px-3 py-2 text-xs text-slate-600">{fmtDate(box.first_seen_at)}</td>
                   <td className="whitespace-nowrap px-3 py-2 text-xs text-slate-600">{fmtDate(box.last_seen_at)}</td>
                   <td className="whitespace-nowrap px-3 py-2">

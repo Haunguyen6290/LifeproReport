@@ -14,10 +14,12 @@ export type RawBoxLocation = {
 
 export type ParsedBoxLocation = {
   label: string;
+  city: string;
   at: string | null;
   lat: number | null;
   lng: number | null;
   source: 'gps' | 'ip' | 'other';
+  sourceShort: 'GPS' | 'IP' | string;
   sourceLabel: string;
   mapsUrl: string | null;
 };
@@ -31,6 +33,15 @@ export type DualAppLocations = {
     first: ParsedBoxLocation | null;
     last: ParsedBoxLocation | null;
   };
+};
+
+export type PrimaryBoxLocations = {
+  first: ParsedBoxLocation | null;
+  last: ParsedBoxLocation | null;
+  summaryCity: string | null;
+  summaryLabel: string | null;
+  summarySource: 'gps' | 'ip' | 'other' | null;
+  summarySourceShort: string | null;
 };
 
 export function buildGoogleMapsUrl(lat: number, lng: number): string {
@@ -55,37 +66,60 @@ export function parseBoxLocation(raw: unknown): ParsedBoxLocation | null {
   const lng = hasCoords ? lngRaw : null;
 
   const directLabel = String(obj.label ?? '').trim();
+  const cityRaw = String(obj.city ?? '').trim() || String(obj.province ?? '').trim();
   const fallbackParts = [obj.address, obj.district, obj.city, obj.province]
     .map((p) => String(p ?? '').trim())
     .filter(Boolean);
   const dedupParts = [...new Set(fallbackParts)];
   const label = directLabel || dedupParts.join(', ');
 
-  const at = String(obj.at ?? '').trim() || null;
+  const rawAt = String(obj.at ?? '').trim();
+  const at = rawAt && !Number.isNaN(Date.parse(rawAt)) ? rawAt : null;
 
   if (!label && !hasCoords && !at) return null;
 
   const rawSource = String(obj.source ?? '').trim().toLowerCase();
   let source: 'gps' | 'ip' | 'other' = 'other';
+  let sourceShort: 'GPS' | 'IP' | string = 'Khác';
   let sourceLabel = 'Không rõ nguồn';
   if (rawSource === 'gps' || rawSource.includes('gps') || rawSource === 'fused') {
     source = 'gps';
+    sourceShort = 'GPS';
     sourceLabel = 'GPS chính xác';
   } else if (rawSource === 'ip' || rawSource.includes('ip') || rawSource === 'geoip') {
     source = 'ip';
+    sourceShort = 'IP';
     sourceLabel = 'Ước lượng theo IP';
   } else if (rawSource) {
+    sourceShort = rawSource.toUpperCase();
     sourceLabel = rawSource.toUpperCase();
   }
 
   return {
     label: label || (hasCoords ? `${lat!.toFixed(5)}, ${lng!.toFixed(5)}` : 'Chưa rõ khu vực'),
+    city: cityRaw || directLabel,
     at,
     lat,
     lng,
     source,
+    sourceShort,
     sourceLabel,
     mapsUrl: hasCoords ? buildGoogleMapsUrl(lat!, lng!) : null,
+  };
+}
+
+export function getPrimaryBoxLocations(metadata: Record<string, unknown> | null | undefined): PrimaryBoxLocations {
+  const m = metadata && typeof metadata === 'object' ? metadata : {};
+  const first = parseBoxLocation(m.first_location);
+  const last = parseBoxLocation(m.last_location);
+  const preferred = last ?? first;
+  return {
+    first,
+    last,
+    summaryCity: preferred ? (preferred.city || preferred.label) : null,
+    summaryLabel: preferred ? preferred.label : null,
+    summarySource: preferred ? preferred.source : null,
+    summarySourceShort: preferred ? preferred.sourceShort : null,
   };
 }
 
@@ -98,7 +132,6 @@ function belongsToApp(raw: unknown, loc: ParsedBoxLocation | null, target: 'smar
   if (appField) {
     return target === 'smartvoice' ? appField.includes('smartvoice') || appField === 'sv' : appField.includes('mvtube') || appField === 'mv';
   }
-  // Phân loại theo source: SmartVOICE dùng GPS, MVtube dùng IP
   return target === 'smartvoice' ? loc.source === 'gps' : loc.source === 'ip';
 }
 

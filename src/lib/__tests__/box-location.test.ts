@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildGoogleMapsUrl, extractDualAppLocations, parseBoxLocation } from '@/lib/box-location';
+import { buildGoogleMapsUrl, extractDualAppLocations, getPrimaryBoxLocations, parseBoxLocation } from '@/lib/box-location';
 
 describe('box-location helpers', () => {
   it('parses live IP location payload from boxes.metadata', () => {
@@ -84,5 +84,42 @@ describe('box-location helpers', () => {
     });
     expect(both.smartvoice.first?.source).toBe('gps');
     expect(both.mvtube.last?.source).toBe('ip');
+  });
+
+  it('extracts primary box locations and summary city for list table', () => {
+    const res = getPrimaryBoxLocations({
+      first_location: { label: 'Hanoi', city: 'Hanoi', source: 'ip', lat: 21.02, lng: 105.84 },
+      last_location: { label: 'Phuong Dong Trieu, Quang Ninh', city: 'Phuong Dong Trieu', source: 'gps', lat: 21.08, lng: 106.51 },
+    });
+    expect(res.first?.city).toBe('Hanoi');
+    expect(res.last?.sourceShort).toBe('GPS');
+    expect(res.summaryCity).toBe('Phuong Dong Trieu');
+    expect(res.summarySource).toBe('gps');
+
+    const onlyFirst = getPrimaryBoxLocations({
+      first_location: { label: 'Hanoi', city: 'Hanoi', source: 'ip' },
+    });
+    expect(onlyFirst.summaryCity).toBe('Hanoi');
+    expect(onlyFirst.summarySource).toBe('ip');
+
+    const empty = getPrimaryBoxLocations(null);
+    expect(empty.summaryCity).toBeNull();
+    expect(empty.summarySourceShort).toBeNull();
+  });
+
+  it('handles empty city with province fallback, unknown source, fused/geoip, and invalid at', () => {
+    const fromProvince = getPrimaryBoxLocations({
+      last_location: { city: '', province: 'Quảng Ninh', source: 'fused', at: 'not-a-date', lat: 21.08, lng: 106.51 },
+    });
+    expect(fromProvince.summaryCity).toBe('Quảng Ninh');
+    expect(fromProvince.summarySource).toBe('gps');
+    expect(fromProvince.summarySourceShort).toBe('GPS');
+    expect(fromProvince.last?.at).toBeNull();
+
+    const otherSrc = getPrimaryBoxLocations({
+      first_location: { label: 'Hà Nội', source: '' },
+    });
+    expect(otherSrc.summarySource).toBe('other');
+    expect(otherSrc.summarySourceShort).toBe('Khác');
   });
 });

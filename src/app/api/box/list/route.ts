@@ -34,8 +34,8 @@ export async function GET(req: NextRequest) {
   const page = Math.max(isNaN(pageRaw) ? 1 : pageRaw, 1);
   const limit = Math.min(Math.max(isNaN(limitRaw) ? 50 : limitRaw, 1), 100);
 
-  // Validate and sanitize search - only allow alphanumeric, spaces, dash, underscore, dot
-  const search = searchRaw.replace(/[^a-zA-Z0-9\s\-_.]/g, '').trim();
+  // Validate and sanitize search - allow Unicode letters/numbers, spaces, dash, underscore, dot
+  const search = searchRaw.replace(/[^\p{L}\p{N}\s\-_.]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 100);
 
   const db = admin();
   let query = db.from('boxes').select('*', { count: 'exact' });
@@ -47,10 +47,12 @@ export async function GET(req: NextRequest) {
   // Filter by status (paused = inactive / returned / defective)
   if (status === 'paused') query = query.in('status', ['inactive', 'returned', 'defective']);
 
-  // Search - escape special PostgREST characters in ilike pattern
+  // Search by serial_number or location label/city/district/province
   if (search) {
     const e = search.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_').replace(/,/g, '\\,').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
-    query = query.or(`serial_number.ilike.%${e}%`);
+    query = query.or(
+      `serial_number.ilike.%${e}%,metadata->last_location->>label.ilike.%${e}%,metadata->last_location->>city.ilike.%${e}%,metadata->last_location->>district.ilike.%${e}%,metadata->last_location->>province.ilike.%${e}%,metadata->first_location->>label.ilike.%${e}%,metadata->first_location->>city.ilike.%${e}%,metadata->first_location->>district.ilike.%${e}%,metadata->first_location->>province.ilike.%${e}%`,
+    );
   }
 
   // Pagination
