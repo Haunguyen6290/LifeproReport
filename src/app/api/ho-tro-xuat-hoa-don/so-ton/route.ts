@@ -9,19 +9,9 @@ async function fetchThucPerMa(
   kho: 'HN' | 'HCM' | 'ALL',
 ): Promise<{ data: Record<string, number>; error: { message: string } | null }> {
   const thucPerMa: Record<string, number> = {};
-  if (kho !== 'ALL') {
-    const res = await fetchAllRows<{ ma_thuc: string; sl_kha_dung: number | null }>((from, to) =>
-      db.from('ton_thuc_ngay').select('ma_thuc,sl_kha_dung').eq('ngay', ngay).eq('kho', kho).range(from, to),
-    );
-    if (res.error) return { data: {}, error: res.error };
-    for (const r of res.data) {
-      thucPerMa[r.ma_thuc] = (thucPerMa[r.ma_thuc] ?? 0) + Number(r.sl_kha_dung ?? 0);
-    }
-    return { data: thucPerMa, error: null };
-  }
-
-  // ALL mode: lấy ngày mới nhất <= ngay của riêng từng kho để khớp fn_so_ton_4cot
-  for (const k of ALL_KHOS) {
+  // Lấy ngày mới nhất <= ngay của từng kho (cả kho đơn lẫn ALL) để khớp fn_so_ton_4cot
+  const khos = kho === 'ALL' ? ALL_KHOS : ([kho] as const);
+  for (const k of khos) {
     const { data: latest, error: lErr } = await db
       .from('ton_thuc_ngay')
       .select('ngay')
@@ -82,29 +72,23 @@ export async function GET(req: NextRequest) {
   if (baseErr) return NextResponse.json({ error: baseErr.message }, { status: 500 });
 
   const thueByMa = new Map<string, number>();
-  if (kho !== 'ALL') {
+  const khos = kho === 'ALL' ? ALL_KHOS : ([kho] as const);
+  for (const k of khos) {
+    const { data: latest, error: lErr } = await db
+      .from('ton_thue_ngay')
+      .select('ngay')
+      .eq('kho', k)
+      .lte('ngay', ngay)
+      .order('ngay', { ascending: false })
+      .limit(1);
+    if (lErr) return NextResponse.json({ error: lErr.message }, { status: 500 });
+    const effNgay = (latest?.[0] as { ngay?: string } | undefined)?.ngay;
+    if (!effNgay) continue;
     const tThueRes = await fetchAllRows<{ ma_thue: string; sl_ton: number | null }>((from, to) =>
-      db.from('ton_thue_ngay').select('ma_thue,sl_ton').eq('ngay', ngay).eq('kho', kho).range(from, to),
+      db.from('ton_thue_ngay').select('ma_thue,sl_ton').eq('ngay', effNgay).eq('kho', k).range(from, to),
     );
     if (tThueRes.error) return NextResponse.json({ error: tThueRes.error.message }, { status: 500 });
     for (const r of tThueRes.data) thueByMa.set(r.ma_thue, (thueByMa.get(r.ma_thue) ?? 0) + Number(r.sl_ton || 0));
-  } else {
-    for (const k of ALL_KHOS) {
-      const { data: latest } = await db
-        .from('ton_thue_ngay')
-        .select('ngay')
-        .eq('kho', k)
-        .lte('ngay', ngay)
-        .order('ngay', { ascending: false })
-        .limit(1);
-      const effNgay = (latest?.[0] as { ngay?: string } | undefined)?.ngay;
-      if (!effNgay) continue;
-      const tThueRes = await fetchAllRows<{ ma_thue: string; sl_ton: number | null }>((from, to) =>
-        db.from('ton_thue_ngay').select('ma_thue,sl_ton').eq('ngay', effNgay).eq('kho', k).range(from, to),
-      );
-      if (tThueRes.error) return NextResponse.json({ error: tThueRes.error.message }, { status: 500 });
-      for (const r of tThueRes.data) thueByMa.set(r.ma_thue, (thueByMa.get(r.ma_thue) ?? 0) + Number(r.sl_ton || 0));
-    }
   }
 
   const thucCap = new Map<string, number>();

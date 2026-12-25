@@ -51,7 +51,7 @@ describe('buildSoTonExportSheets', () => {
 
     expect(thueRows[1]['Thừa/Thiếu 1']).toBe(-15);
     expect(thueRows[1]['Trạng thái']).toBe('Thiếu thuế');
-    expect(thueRows[1]['Tồn thuế 2']).toBe('');
+    expect(thueRows[1]['Tồn thuế 2 (nhóm C2)']).toBe('');
     expect(thueRows[1]['Thừa/Thiếu 2']).toBe('');
 
     expect(thueRows[2]['Thừa/Thiếu 1']).toBe(0);
@@ -61,10 +61,10 @@ describe('buildSoTonExportSheets', () => {
     expect(thucRows[0]['Thừa/Thiếu 1']).toBe(40);
     expect(thucRows[1]['Thừa/Thiếu 1']).toBe(-15);
     // Unmatched dm_thuc still exports real Tồn thực 1 = 42 (not 0) and Cap 2 = LED
-    expect(thucRows[2]['Tồn thuế 1']).toBe(0);
-    expect(thucRows[2]['Tồn thực 1']).toBe(42);
+    expect(thucRows[2]['Tồn thuế 1 (nhóm C1)']).toBe(0);
+    expect(thucRows[2]['Tồn thực 1 (nhóm C1)']).toBe(42);
     expect(thucRows[2]['Thừa/Thiếu 1']).toBe(-42);
-    expect(thucRows[2]['Tồn thuế 2']).toBe(300);
+    expect(thucRows[2]['Tồn thuế 2 (nhóm C2)']).toBe(300);
   });
 
   it('handles empty inputs cleanly', () => {
@@ -82,6 +82,14 @@ describe('buildSoTonExportSheets', () => {
     const { thucRows } = buildSoTonExportSheets([], dmThuc, thucPerMa);
     expect(thucRows).toHaveLength(1);
     expect(thucRows[0]['Mã thực']).toBe('HCM-01');
-    expect(thucRows[0]['Tồn thực 1']).toBe(12);
+    expect(thucRows[0]['Tồn thực 1 (nhóm C1)']).toBe(12);
+  });
+
+  it('returns empty DoiChieu_MaThuc when warehouse has no ton_thuc_ngay (thucPerMa is empty)', () => {
+    const dmThuc = [
+      { ma_thuc: 'HN-ONLY', ten_thuc: 'Hàng chỉ có ở HN', cap1: 'C2', cap2: '' },
+    ];
+    const { thucRows } = buildSoTonExportSheets([], dmThuc, {});
+    expect(thucRows).toEqual([]);
   });
 });

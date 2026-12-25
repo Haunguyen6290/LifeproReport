@@ -122,6 +122,7 @@ function Screen() {
   const [khachDebt, setKhachDebt] = useState<null | { con_thieu: number | null; den: string; moc: string; du_lieu_den: string }>(null);
   const [selectedRow, setSelectedRow] = useState<number | null>(null);
   const goiyHistoryRef = useRef<string[]>([]);
+  const khachReqIdRef = useRef(0);
 
   const [thucPerMa, setThucPerMa] = useState<Record<string, number>>({});
 
@@ -275,7 +276,7 @@ function Screen() {
 
       const res = await fetchTon(ngay);
       if (reqId !== soTonReqIdRef.current) return;
-      const hasData = res.rows.some((r: any) => Number(r.ton_thue1 ?? 0) > 0 || Number(r.ton_thuc1 ?? 0) > 0);
+      const hasData = res.rows.length > 0 || Object.keys(res.thucPerMa ?? {}).length > 0;
       if (!hasData) {
         try {
           const rn = await fetch(`/api/ho-tro-xuat-hoa-don/ton?kind=nearest&kho=${khoEff}`, { headers: h });
@@ -285,8 +286,9 @@ function Screen() {
           if (nearest && nearest !== ngay) {
             const fb = await fetchTon(nearest);
             if (reqId !== soTonReqIdRef.current) return;
-            if (fb.rows.some((r: any) => Number(r.ton_thue1 ?? 0) > 0 || Number(r.ton_thuc1 ?? 0) > 0)) {
-              if (fb.thucPerMa) setThucPerMa(fb.thucPerMa);
+            const fbHasData = fb.rows.length > 0 || Object.keys(fb.thucPerMa ?? {}).length > 0;
+            if (fbHasData) {
+              setThucPerMa(fb.thucPerMa ?? {});
               setTonNgay(nearest);
               setSoTon(fb.rows);
               setSoTonHasData(true);
@@ -295,7 +297,7 @@ function Screen() {
           }
         } catch {}
       }
-      if (res.thucPerMa) setThucPerMa(res.thucPerMa);
+      setThucPerMa(res.thucPerMa ?? {});
       setTonNgay(ngay);
       setSoTon(res.rows);
       setSoTonHasData(hasData);
@@ -336,9 +338,10 @@ function Screen() {
   useEffect(() => { if (tab === 'ls') loadLs(lsKho); }, [tab, lsKho]);
 
   // đổi khách, tổng tiền hoặc kho xuất hóa đơn thì xóa dữ liệu tạm cũ tránh nhầm kho
-  useEffect(() => { setKhachRows([]); setKhachDebt(null); goiyHistoryRef.current = []; }, [khach]);
+  useEffect(() => { khachReqIdRef.current++; setKhachRows([]); setKhachDebt(null); goiyHistoryRef.current = []; }, [khach]);
   useEffect(() => { goiyHistoryRef.current = []; }, [tongVAT]);
   useEffect(() => {
+    khachReqIdRef.current++;
     setInv([
       { ma: '', ten: '', sl: '', giaChua: '', vat: 10, giaDa: '', lk: { ma: false, sl: false, gia: false } },
       { ma: '', ten: '', sl: '', giaChua: '', vat: 10, giaDa: '', lk: { ma: false, sl: false, gia: false } },
@@ -356,7 +359,7 @@ function Screen() {
   }, [goiyKho]);
 
   async function exportSoTonExcel() {
-    if (soTonLoading || (!soTon.length && !dmThuc.length)) return;
+    if (soTonLoading || (!soTon.length && Object.keys(thucPerMa).length === 0)) return;
     try {
       const XLSX = await import('xlsx');
       const { thueRows, thucRows } = buildSoTonExportSheets(soTon, dmThuc, thucPerMa);
@@ -386,18 +389,21 @@ function Screen() {
 
   // Khach detail: lay tu sales_rows (Bao cao ban hang) + 4 cot ton
   async function xemKhach() {
+    const reqId = ++khachReqIdRef.current;
     if (!khach) { setKhachRows([]); setKhachDebt(null); return; }
     const h = await authHeader();
     // Công nợ lũy kế đến hết "Đến ngày" (khDen) — xem quá khứ, không phải công nợ hiện tại
     fetch(`/api/sales/customer-debt?ma_norm=${encodeURIComponent(khach)}&den=${khDen}`, { headers: h }).then(async (r) => {
+      if (reqId !== khachReqIdRef.current) return;
       const j = await r.json().catch(() => ({}));
       const d = (j as any)?.data;
       if (d && d.moc) setKhachDebt({ con_thieu: d.con_thieu == null ? null : Number(d.con_thieu), den: d.den ?? khDen, moc: d.moc, du_lieu_den: d.du_lieu_den ?? '' });
       else setKhachDebt(null);
-    }).catch(() => setKhachDebt(null));
+    }).catch(() => { if (reqId === khachReqIdRef.current) setKhachDebt(null); });
     const sp2 = new URLSearchParams({ ma_kh: khach, tu: khTu, den: khDen, kho: goiyKho });
     const r = await fetch(`/api/ho-tro-xuat-hoa-don/so-chi-tiet-khach?${sp2}`, { headers: h });
-    const j = await r.json();
+    if (reqId !== khachReqIdRef.current) return;
+    const j = await r.json().catch(() => ({}));
     if (!r.ok) { setKhachRows([]); return; }
     setKhachRows(j.rows ?? []);
   }
@@ -515,10 +521,24 @@ function Screen() {
     }
   }
 
-  function tonForMa(ma: string) {
+  // Danh sách mã thuế thuộc đúng kho đang xuất (dùng chung cho cả gợi ý tự động & dropdown gõ tay)
+  const scopedDmThue = useMemo(() => {
+    const khoMaSet = new Set(soTon.map((s) => s.ma_thue));
+    return dmThue.filter((d) => khoMaSet.has(d.ma_thue));
+  }, [dmThue, soTon]);
+
+  function findSoTonForMa(ma: string) {
+    if (!ma) return null;
+    const direct = soTon.find((s) => s.ma_thue === ma);
+    if (direct) return direct;
     const d = dmThue.find((x) => x.ma_thue === ma);
-    if (!d) return { t1: '—', r1: '—', t2: '—', r2: '—' };
-    const st = soTon.find((s) => String(s.cap1||'').toUpperCase() === String(d.cap1||'').toUpperCase());
+    const c1 = String(d?.cap1 || '').trim().toUpperCase();
+    if (!c1) return null;
+    return soTon.find((s) => String(s.cap1 || '').trim().toUpperCase() === c1) ?? null;
+  }
+
+  function tonForMa(ma: string) {
+    const st = findSoTonForMa(ma);
     if (!st) return { t1: '—', r1: '—', t2: '—', r2: '—' };
     const t2 = st.ton_thue2 == null || st.ton_thue2 === '—' ? '—' : fmt(st.ton_thue2 as number);
     const r2 = st.ton_thuc2 == null || st.ton_thuc2 === '—' ? '—' : fmt(st.ton_thuc2 as number);
@@ -526,27 +546,23 @@ function Screen() {
   }
 
   function getThua(ma: string): number {
-    const st = soTon.find((s) => s.ma_thue === ma);
-    if (st) {
-      const v = Number((st as any).thua ?? 0);
-      return isNaN(v) ? 999999 : v;
-    }
-    const d = dmThue.find((x) => x.ma_thue === ma);
-    if (!d) return 999999;
-    const byCap = soTon.find((s) => String(s.cap1||'').toUpperCase() === String(d.cap1||'').toUpperCase());
-    if (!byCap) return 999999;
-    const v = Number((byCap as any).thua ?? 0);
+    const st = findSoTonForMa(ma);
+    if (!st) return 999999;
+    const v = Number((st as any).thua ?? 0);
     return isNaN(v) ? 999999 : v;
   }
 
   function doGoiY(forKhach = false, variant = false) {
     if (soTonLoading) { setGoiyMsg('Đang tải tồn kho, chờ 1 giây rồi bấm lại…'); return; }
+    if (!soTon.length || !scopedDmThue.length) {
+      const khoLbl = goiyKho === 'HCM' ? 'TP.HCM (HCM)' : 'Hà Nội (HN)';
+      setGoiyErr(`Kho ${khoLbl} chưa có dữ liệu tồn thuế để gợi ý — vui lòng import tồn thuế cho kho này trước.`);
+      setGoiyMsg('');
+      return;
+    }
     setGoiyErr('');
     const nextSeed = goiySeed + 1;
     setGoiySeed(nextSeed);
-    // Chỉ cho gợi ý các mã thuế thuộc đúng kho đang xuất (có trong soTon của kho đó)
-    const khoMaSet = new Set(soTon.map((s) => s.ma_thue));
-    const scopedDmThue = khoMaSet.size > 0 ? dmThue.filter((d) => khoMaSet.has(d.ma_thue)) : dmThue;
     const res = suggestInvoice({
       target,
       inv,
@@ -1211,7 +1227,7 @@ function Screen() {
                   <button
                     type="button"
                     onClick={exportSoTonExcel}
-                    disabled={soTonLoading || (!soTon.length && !dmThuc.length)}
+                    disabled={soTonLoading || (!soTon.length && Object.keys(thucPerMa).length === 0)}
                     className="rounded-md border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
                   >
                     📤 Xuất Excel đối chiếu
@@ -1270,9 +1286,13 @@ function Screen() {
                       ? dmThuc.filter((d) => Object.prototype.hasOwnProperty.call(thucPerMa, d.ma_thuc))
                       : [];
                     const thucCap1Direct = new Map<string, number>();
+                    const thucCap2Direct = new Map<string, number>();
                     for (const x of scopedDmThuc) {
+                      const sl = Number(thucPerMa[x.ma_thuc] ?? 0);
                       const k1 = String(x.cap1 ?? '').trim().toUpperCase();
-                      if (k1) thucCap1Direct.set(k1, (thucCap1Direct.get(k1) ?? 0) + Number(thucPerMa[x.ma_thuc] ?? 0));
+                      const k2 = String(x.cap2 ?? '').trim().toUpperCase();
+                      if (k1) thucCap1Direct.set(k1, (thucCap1Direct.get(k1) ?? 0) + sl);
+                      if (k2) thucCap2Direct.set(k2, (thucCap2Direct.get(k2) ?? 0) + sl);
                     }
                     const rows = scopedDmThuc.filter((d) => !qTon || d.ma_thuc.toLowerCase().includes(qTon.toLowerCase()) || d.ten_thuc.toLowerCase().includes(qTon.toLowerCase()) || d.cap1.toLowerCase().includes(qTon.toLowerCase()) || d.cap2.toLowerCase().includes(qTon.toLowerCase())).slice(0, 600);
                     return rows.map((d) => {
@@ -1283,10 +1303,11 @@ function Screen() {
                       const ton_thue1 = Number(s?.ton_thue1 ?? 0);
                       const ton_thuc1 = s ? Number(s.ton_thuc1 ?? 0) : k1 ? (thucCap1Direct.get(k1) ?? 0) : Number(thucPerMa[d.ma_thuc] ?? 0);
                       const thua1 = ton_thue1 - ton_thuc1;
-                      const hasT2 = Boolean(k2) && s2?.ton_thue2 != null && s2.ton_thue2 !== '—';
-                      const hasR2 = Boolean(k2) && s2?.ton_thuc2 != null && s2.ton_thuc2 !== '—';
-                      const thua2 = hasT2 && hasR2 ? Number(s2!.ton_thue2) - Number(s2!.ton_thuc2) : null;
-                      return <tr key={d.ma_thuc} className="border-t border-slate-100 hover:bg-slate-50"><td className="px-2 py-1 font-mono">{d.ma_thuc}</td><td className="px-2 py-1 max-w-[280px] truncate" title={d.ten_thuc}>{d.ten_thuc}</td><td className="px-2 py-1 font-mono">{d.cap1 || '—'}</td><td className="px-2 py-1 font-mono text-[11px]">{d.cap2 || '—'}</td><td className="px-2 py-1 text-right tabular-nums">{fmt(ton_thue1)}</td><td className="px-2 py-1 text-right tabular-nums">{fmt(ton_thuc1)}</td><td className={`px-2 py-1 text-right font-bold tabular-nums ${thua1 > 0 ? 'text-emerald-600 bg-emerald-50' : thua1 < 0 ? 'text-red-600 bg-red-50' : ''}`}>{thua1 > 0 ? `+${fmt(thua1)}` : fmt(thua1)}</td><td className="px-2 py-1 text-right tabular-nums">{hasT2 ? fmt(s2!.ton_thue2 as number) : '—'}</td><td className="px-2 py-1 text-right tabular-nums">{hasR2 ? fmt(s2!.ton_thuc2 as number) : '—'}</td><td className={`px-2 py-1 text-right font-bold tabular-nums ${thua2 == null || thua2 === 0 ? '' : thua2 > 0 ? 'text-emerald-600 bg-emerald-50' : 'text-red-600 bg-red-50'}`}>{thua2 == null ? '—' : thua2 > 0 ? `+${fmt(thua2)}` : fmt(thua2)}</td></tr>;
+                      const hasC2 = Boolean(k2);
+                      const t2Val = hasC2 ? (s2 && s2.ton_thue2 != null && s2.ton_thue2 !== '—' ? Number(s2.ton_thue2) : 0) : null;
+                      const r2Val = hasC2 ? (s2 && s2.ton_thuc2 != null && s2.ton_thuc2 !== '—' ? Number(s2.ton_thuc2) : (thucCap2Direct.get(k2) ?? 0)) : null;
+                      const thua2 = t2Val != null && r2Val != null ? t2Val - r2Val : null;
+                      return <tr key={d.ma_thuc} className="border-t border-slate-100 hover:bg-slate-50"><td className="px-2 py-1 font-mono">{d.ma_thuc}</td><td className="px-2 py-1 max-w-[280px] truncate" title={d.ten_thuc}>{d.ten_thuc}</td><td className="px-2 py-1 font-mono">{d.cap1 || '—'}</td><td className="px-2 py-1 font-mono text-[11px]">{d.cap2 || '—'}</td><td className="px-2 py-1 text-right tabular-nums">{fmt(ton_thue1)}</td><td className="px-2 py-1 text-right tabular-nums">{fmt(ton_thuc1)}</td><td className={`px-2 py-1 text-right font-bold tabular-nums ${thua1 > 0 ? 'text-emerald-600 bg-emerald-50' : thua1 < 0 ? 'text-red-600 bg-red-50' : ''}`}>{thua1 > 0 ? `+${fmt(thua1)}` : fmt(thua1)}</td><td className="px-2 py-1 text-right tabular-nums">{t2Val != null ? fmt(t2Val) : '—'}</td><td className="px-2 py-1 text-right tabular-nums">{r2Val != null ? fmt(r2Val) : '—'}</td><td className={`px-2 py-1 text-right font-bold tabular-nums ${thua2 == null || thua2 === 0 ? '' : thua2 > 0 ? 'text-emerald-600 bg-emerald-50' : 'text-red-600 bg-red-50'}`}>{thua2 == null ? '—' : thua2 > 0 ? `+${fmt(thua2)}` : fmt(thua2)}</td></tr>;
                     });
                   })()}</tbody>
                 </table>
@@ -1411,7 +1432,7 @@ function Screen() {
                               onFocus={() => { setMaOpen(i); setMaQuery((m) => ({ ...m, [i]: r.ma || '' })); }}
                               onBlur={() => setTimeout(() => setMaOpen((o) => (o === i ? null : o)), 180)}
                               onChange={(e) => { const v = e.target.value; setMaQuery((m) => ({ ...m, [i]: v })); if (v.trim()) setMaOpen(i); else setMaOpen(null);
-                                const exact = dmThue.find((x) => x.ma_thue.toLowerCase() === v.toLowerCase());
+                                const exact = scopedDmThue.find((x) => x.ma_thue.toLowerCase() === v.toLowerCase());
                                 if (exact) { const nxt = [...inv]; nxt[i] = { ...r, ma: exact.ma_thue, ten: exact.ten_thue, vat: exact.vat, lk: { ...r.lk, ma: true } }; if (!r.lk.gia) { nxt[i].giaChua = String(exact.gia_chua_vat); nxt[i].giaDa = String(calcGiaDa(exact.gia_chua_vat, exact.vat)); } updateInv(nxt); }
                                 else if (!v) { const nxt = [...inv]; nxt[i] = { ...r, ma: '', ten: '', lk: { ...r.lk, ma: false } }; updateInv(nxt); }
                               }}
@@ -1422,7 +1443,7 @@ function Screen() {
                             {maOpen === i && (() => {
                               const q = (maQuery[i] ?? '').trim().toLowerCase();
                               if (!q) return null;
-                              const opts = dmThue.filter((d) => d.ma_thue.toLowerCase().includes(q) || d.ten_thue.toLowerCase().includes(q)).slice(0, 5);
+                              const opts = scopedDmThue.filter((d) => d.ma_thue.toLowerCase().includes(q) || d.ten_thue.toLowerCase().includes(q)).slice(0, 5);
                               if (!opts.length) return null;
                               return <div className="absolute left-0 top-[28px] z-30 max-h-[180px] w-[520px] overflow-auto rounded-lg border border-slate-200 bg-white shadow-lg">
                                 {opts.map((d) => (
@@ -1436,10 +1457,10 @@ function Screen() {
                         </td>
                         <td className="px-2 py-1 max-w-[220px] truncate text-slate-600" title={r.ten}>{r.ten || '—'}</td>
                         {(() => {
-                          const d = dmThue.find((x) => x.ma_thue === r.ma);
-                          const s1 = d ? soTon.find((s) => String(s.cap1 || '').toUpperCase() === String(d.cap1 || '').toUpperCase()) : null;
+                          const s1 = findSoTonForMa(r.ma);
                           const th1 = s1 ? Number(s1.thua ?? 0) : null;
-                          const s2 = d && d.cap2 ? soTon.find((s) => String(s.cap2 || '').toUpperCase() === String(d.cap2 || '').toUpperCase()) : null;
+                          const c2 = String(s1?.cap2 || '').trim().toUpperCase();
+                          const s2 = c2 ? soTon.find((s) => String(s.cap2 || '').trim().toUpperCase() === c2) : null;
                           const th2 = s2 && s2.ton_thue2 !== '—' && s2.ton_thue2 != null ? Number(s2.ton_thue2) - Number(s2.ton_thuc2 ?? 0) : null;
                           return <>
                             <td className={`px-2 py-1 text-right tabular-nums text-[11px] font-bold ${th1 == null ? '' : th1 > 0 ? 'text-emerald-600 bg-emerald-50' : th1 < 0 ? 'text-red-600 bg-red-50' : ''}`}>{th1 == null ? '—' : th1 > 0 ? `+${fmt(th1)}` : fmt(th1)}</td>

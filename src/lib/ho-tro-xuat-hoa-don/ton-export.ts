@@ -19,14 +19,14 @@ export type ExportDmThucRow = {
 
 export const THUE_EXPORT_HEADERS = [
   'Mã thuế', 'Tên thuế', 'Mã Tham Chiếu 1', 'Mã Tham Chiếu 2',
-  'Tồn thuế 1', 'Tồn thực 1', 'Thừa/Thiếu 1', 'Trạng thái',
-  'Tồn thuế 2', 'Tồn thực 2', 'Thừa/Thiếu 2',
+  'Tồn thuế 1 (nhóm C1)', 'Tồn thực 1 (nhóm C1)', 'Thừa/Thiếu 1', 'Trạng thái',
+  'Tồn thuế 2 (nhóm C2)', 'Tồn thực 2 (nhóm C2)', 'Thừa/Thiếu 2',
 ];
 
 export const THUC_EXPORT_HEADERS = [
   'Mã thực', 'Tên thực', 'Mã Tham Chiếu 1', 'Mã Tham Chiếu 2',
-  'Tồn thuế 1', 'Tồn thực 1', 'Thừa/Thiếu 1', 'Trạng thái',
-  'Tồn thuế 2', 'Tồn thực 2', 'Thừa/Thiếu 2',
+  'Tồn thuế 1 (nhóm C1)', 'Tồn thực 1 (nhóm C1)', 'Thừa/Thiếu 1', 'Trạng thái',
+  'Tồn thuế 2 (nhóm C2)', 'Tồn thực 2 (nhóm C2)', 'Thừa/Thiếu 2',
 ];
 
 function toNumOrEmpty(v: number | string | null | undefined): number | '' {
@@ -59,12 +59,12 @@ export function buildSoTonExportSheets(
       'Tên thuế': r.ten_thue,
       'Mã Tham Chiếu 1': r.cap1 || '',
       'Mã Tham Chiếu 2': r.cap2 || '',
-      'Tồn thuế 1': t1,
-      'Tồn thực 1': r1,
+      'Tồn thuế 1 (nhóm C1)': t1,
+      'Tồn thực 1 (nhóm C1)': r1,
       'Thừa/Thiếu 1': th1,
       'Trạng thái': trangThaiThua(th1),
-      'Tồn thuế 2': t2,
-      'Tồn thực 2': r2,
+      'Tồn thuế 2 (nhóm C2)': t2,
+      'Tồn thực 2 (nhóm C2)': r2,
       'Thừa/Thiếu 2': th2,
     };
   });
@@ -78,10 +78,8 @@ export function buildSoTonExportSheets(
     if (k2 && !byCap2.has(k2)) byCap2.set(k2, s);
   }
 
-  const hasThucFilter = Object.keys(thucPerMa).length > 0;
-  const scopedDmThuc = hasThucFilter
-    ? dmThuc.filter((d) => Object.prototype.hasOwnProperty.call(thucPerMa, d.ma_thuc))
-    : dmThuc;
+  // Luôn lọc chặt theo đúng các mã thực có trong thucPerMa của kho đang chọn (rỗng -> 0 dòng, không bung toàn bộ danh mục)
+  const scopedDmThuc = dmThuc.filter((d) => Object.prototype.hasOwnProperty.call(thucPerMa, d.ma_thuc));
 
   // Cộng tồn thực theo cap1/cap2 trực tiếp từ thucPerMa (đã lọc theo đúng kho)
   const thucCap1Direct = new Map<string, number>();
@@ -118,12 +116,12 @@ export function buildSoTonExportSheets(
       'Tên thực': d.ten_thuc,
       'Mã Tham Chiếu 1': d.cap1 || '',
       'Mã Tham Chiếu 2': d.cap2 || '',
-      'Tồn thuế 1': t1,
-      'Tồn thực 1': r1,
+      'Tồn thuế 1 (nhóm C1)': t1,
+      'Tồn thực 1 (nhóm C1)': r1,
       'Thừa/Thiếu 1': th1,
       'Trạng thái': trangThaiThua(th1),
-      'Tồn thuế 2': t2,
-      'Tồn thực 2': r2,
+      'Tồn thuế 2 (nhóm C2)': t2,
+      'Tồn thực 2 (nhóm C2)': r2,
       'Thừa/Thiếu 2': th2,
     };
   });

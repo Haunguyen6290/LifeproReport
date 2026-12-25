@@ -25,30 +25,24 @@ export async function GET(req: NextRequest) {
   if (dmRes.error) return NextResponse.json({ error: dmRes.error.message }, { status: 500 });
 
   const hdRows: { dong: any[] | null }[] = [];
-  if (kho !== 'ALL') {
+  // Trừ tạm đúng theo ngày tồn mới nhất <= ngay của từng kho (khớp fn_so_ton_4cot)
+  const khos = kho === 'ALL' ? ALL_KHOS : ([kho] as const);
+  for (const k of khos) {
+    const { data: latest, error: lErr } = await db
+      .from('ton_thue_ngay')
+      .select('ngay')
+      .eq('kho', k)
+      .lte('ngay', ngay)
+      .order('ngay', { ascending: false })
+      .limit(1);
+    if (lErr) return NextResponse.json({ error: lErr.message }, { status: 500 });
+    const effNgay = (latest?.[0] as { ngay?: string } | undefined)?.ngay;
+    if (!effNgay) continue;
     const hdRes = await fetchAllRows<{ dong: any[] | null }>((from, to) =>
-      db.from('hoa_don_xuat').select('dong').eq('ngay', ngay).eq('kho', kho).range(from, to),
+      db.from('hoa_don_xuat').select('dong').eq('ngay', effNgay).eq('kho', k).range(from, to),
     );
     if (hdRes.error) return NextResponse.json({ error: hdRes.error.message }, { status: 500 });
     hdRows.push(...hdRes.data);
-  } else {
-    // ALL mode: trừ tạm đúng theo ngày tồn mới nhất <= ngay của riêng từng kho
-    for (const k of ALL_KHOS) {
-      const { data: latest } = await db
-        .from('ton_thue_ngay')
-        .select('ngay')
-        .eq('kho', k)
-        .lte('ngay', ngay)
-        .order('ngay', { ascending: false })
-        .limit(1);
-      const effNgay = (latest?.[0] as { ngay?: string } | undefined)?.ngay;
-      if (!effNgay) continue;
-      const hdRes = await fetchAllRows<{ dong: any[] | null }>((from, to) =>
-        db.from('hoa_don_xuat').select('dong').eq('ngay', effNgay).eq('kho', k).range(from, to),
-      );
-      if (hdRes.error) return NextResponse.json({ error: hdRes.error.message }, { status: 500 });
-      hdRows.push(...hdRes.data);
-    }
   }
 
   const sumByMa = new Map<string, number>();

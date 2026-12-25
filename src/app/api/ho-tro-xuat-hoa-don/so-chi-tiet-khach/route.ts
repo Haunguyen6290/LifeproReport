@@ -47,13 +47,21 @@ export async function GET(req: NextRequest) {
   }
   const list = [...agg.values()].sort((a, b) => b.tt - a.tt).slice(0, 30);
 
-  // Xác định ngày tồn hiệu lực theo đúng kho — fallback nearest nếu ngày den chưa có tồn
+  // Xác định ngày tồn thuế & tồn thực hiệu lực riêng theo đúng kho (tránh lệch ngày giữa 2 file)
   let ngayEff = den;
   {
     const { data: chk } = await db.from('ton_thue_ngay').select('ngay').eq('ngay', ngayEff).eq('kho', kho).limit(1);
     if (!chk?.length) {
       const { data: near } = await db.from('ton_thue_ngay').select('ngay').eq('kho', kho).order('ngay', { ascending: false }).limit(1);
       if (near?.[0]?.ngay) ngayEff = String((near[0] as { ngay: string }).ngay);
+    }
+  }
+  let ngayThucEff = ngayEff;
+  {
+    const { data: chk } = await db.from('ton_thuc_ngay').select('ngay').eq('ngay', ngayThucEff).eq('kho', kho).limit(1);
+    if (!chk?.length) {
+      const { data: near } = await db.from('ton_thuc_ngay').select('ngay').eq('kho', kho).order('ngay', { ascending: false }).limit(1);
+      if (near?.[0]?.ngay) ngayThucEff = String((near[0] as { ngay: string }).ngay);
     }
   }
 
@@ -68,7 +76,7 @@ export async function GET(req: NextRequest) {
       db.from('ton_thue_ngay').select('ma_thue,sl_ton').eq('ngay', ngayEff).eq('kho', kho).range(from, to),
     ),
     fetchAllRows<{ ma_thuc: string; sl_kha_dung: number | null }>((from, to) =>
-      db.from('ton_thuc_ngay').select('ma_thuc,sl_kha_dung').eq('ngay', ngayEff).eq('kho', kho).range(from, to),
+      db.from('ton_thuc_ngay').select('ma_thuc,sl_kha_dung').eq('ngay', ngayThucEff).eq('kho', kho).range(from, to),
     ),
     fetchAllRows<{ dong: any[] | null }>((from, to) =>
       db.from('hoa_don_xuat').select('dong').eq('ngay', ngayEff).eq('kho', kho).range(from, to),
@@ -78,7 +86,20 @@ export async function GET(req: NextRequest) {
   const err = dmThueRes.error || dmThucRes.error || tThueRes.error || tThucRes.error || hdRes.error;
   if (err) return NextResponse.json({ error: err.message }, { status: 500 });
 
-  const capMap = new Map(dmThueRes.data.map((d) => [String(d.cap1 || '').trim().toUpperCase(), d] as const));
+  const thueByMa = new Map(tThueRes.data.map((r) => [r.ma_thue, Number(r.sl_ton ?? 0)]));
+  const thucByMa = new Map(tThucRes.data.map((r) => [r.ma_thuc, Number(r.sl_kha_dung ?? 0)]));
+
+  // Ưu tiên ánh xạ cap1 -> ma_thue thuộc đúng kho đang xem (tránh lẫn mã HN <-> HCM khi chung cap1)
+  const capMap = new Map<string, { ma_thue: string; ten_thue: string; cap1: string | null; cap2: string | null }>();
+  for (const d of dmThueRes.data) {
+    if (!thueByMa.has(d.ma_thue)) continue;
+    const c1 = String(d.cap1 || '').trim().toUpperCase();
+    if (c1 && !capMap.has(c1)) capMap.set(c1, d);
+  }
+  for (const d of dmThueRes.data) {
+    const c1 = String(d.cap1 || '').trim().toUpperCase();
+    if (c1 && !capMap.has(c1)) capMap.set(c1, d);
+  }
   const capByMaThuc = new Map(dmThucRes.data.map((d) => [d.ma_thuc, d] as const));
   const cap1ByMaThue = new Map<string, string>();
   const cap2ByMaThue = new Map<string, string>();
@@ -88,9 +109,6 @@ export async function GET(req: NextRequest) {
     if (c1) cap1ByMaThue.set(d.ma_thue, c1);
     if (c2) cap2ByMaThue.set(d.ma_thue, c2);
   }
-
-  const thueByMa = new Map(tThueRes.data.map((r) => [r.ma_thue, Number(r.sl_ton ?? 0)]));
-  const thucByMa = new Map(tThucRes.data.map((r) => [r.ma_thuc, Number(r.sl_kha_dung ?? 0)]));
 
   const truByCap1 = new Map<string, number>();
   const truByCap2 = new Map<string, number>();
