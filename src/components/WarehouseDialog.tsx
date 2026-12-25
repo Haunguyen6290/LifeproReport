@@ -5,6 +5,7 @@ import { useAuth } from '@/components/RequireAuth';
 import { Dialog } from '@/components/Dialog';
 import { GrowArea } from '@/components/GrowArea';
 import { SingleCombobox } from '@/components/SingleCombobox';
+import { DateInput } from '@/components/DateInput';
 import { categoryItems, type CategoryItem } from '@/lib/categories';
 import { notifyTelegram } from '@/lib/notify';
 import { fmtDateVN } from '@/lib/time';
@@ -228,7 +229,7 @@ export function WarehouseDialog({
           </div>
           <div>
             <label className={LABEL}>Ngày *</label>
-            <input type="date" value={ngay} onChange={(e) => setNgay(e.target.value)} className={sel} />
+            <DateInput value={ngay} onChange={setNgay} className={sel} fullWidth />
           </div>
         </div>
 

@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase/client';
 import { useAuth } from '@/components/RequireAuth';
+import { DateInput } from '@/components/DateInput';
 
 type TkMapItem = { ma: string; nhom: string };
 type PlanRow = { thang: string; ten: string; mien: string; kh_doanh_so: number; kh_thu_tien: number };
@@ -227,7 +228,7 @@ export function FinanceSettingsPanel() {
         <div className="flex flex-wrap items-end gap-2">
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-600">Ngày mốc (bắt đầu sổ 131)</label>
-            <input type="date" value={obMoc} onChange={(e) => { setObMoc(e.target.value); setObPreview(null); }} className={sel} />
+            <DateInput value={obMoc} onChange={(v) => { setObMoc(v); setObPreview(null); }} className={sel} ariaLabel="Ngày mốc" />
           </div>
           <button onClick={taiFileMau} className="rounded-md border border-[var(--color-muted)] px-3 py-2 text-sm hover:border-[var(--color-primary)]">⬇ Tải file mẫu</button>
           <label className="cursor-pointer rounded-md border border-[var(--color-muted)] px-3 py-2 text-sm hover:border-[var(--color-primary)]">
@@ -296,7 +297,7 @@ export function FinanceSettingsPanel() {
         <div className="flex flex-wrap items-end gap-2">
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-600">Ngày mốc mới</label>
-            <input type="date" value={rebaseDate} onChange={(e) => setRebaseDate(e.target.value)} className={sel} />
+            <DateInput value={rebaseDate} onChange={setRebaseDate} className={sel} ariaLabel="Ngày mốc mới" />
           </div>
           <button onClick={doRebase} disabled={busy || !rebaseDate} className="rounded-md bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--color-primary-hover)] disabled:opacity-60">
             {busy ? 'Đang xử lý…' : 'Dồn mốc số dư gốc'}

@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase/client';
+import { DateInput } from '@/components/DateInput';
 
 const fmt = (n: number) => Math.round(n).toLocaleString('vi-VN');
 const fmtD = (d: string) => d.split('-').reverse().join('/');
@@ -103,9 +104,9 @@ export function DoiChieuDialog({ open, maKh, tenKh, onClose }: Props) {
             {[['thang', 'Tháng'], ['quy', 'Quý'], ['nam', 'Năm'], ['tuy', 'Tùy chọn']].map(([k, l]) => (
               <button key={k} onClick={() => { setKieu(k); if (k !== 'tuy') setRange(rangeOf(k)); }} className={`rounded-full px-3 py-1 text-xs font-semibold ${kieu === k ? 'bg-[#1e3a8a] text-white' : 'bg-white ring-1 ring-slate-200'}`}>{l}</button>
             ))}
-            <input type="date" value={tu} onChange={(e) => { setKieu('tuy'); setRange([e.target.value, den]); }} className="rounded-md border border-slate-200 px-2 py-1 text-xs" />
+            <DateInput value={tu} onChange={(v) => { setKieu('tuy'); setRange([v, den]); }} className="rounded-md border border-slate-200 px-2 py-1 text-xs" ariaLabel="Từ ngày" />
             <span className="text-xs text-slate-500">→</span>
-            <input type="date" value={den} onChange={(e) => { setKieu('tuy'); setRange([tu, e.target.value]); }} className="rounded-md border border-slate-200 px-2 py-1 text-xs" />
+            <DateInput value={den} onChange={(v) => { setKieu('tuy'); setRange([tu, v]); }} className="rounded-md border border-slate-200 px-2 py-1 text-xs" ariaLabel="Đến ngày" />
             <button onClick={load} disabled={loading} className="rounded-lg bg-[#1e3a8a] px-4 py-1 text-xs font-semibold text-white disabled:opacity-50">{loading ? 'Đang tải…' : 'Xem báo cáo'}</button>
           </div>
           {err && <p className="mt-2 text-xs text-red-600">{err}</p>}

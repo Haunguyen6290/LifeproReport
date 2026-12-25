@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as echarts from 'echarts';
 import { supabase } from '@/lib/supabase/client';
 import { normMa } from '@/lib/norm-ma';
+import { DateInput } from '@/components/DateInput';
 
 const COLORS = ['#16A97B', '#6B60E8', '#F59E0B', '#3B82F6', '#EC4899', '#EF4444', '#0891B2', '#8B5CF6', '#F97316', '#10B981', '#7C3AED', '#DC2626'];
 
@@ -327,9 +328,9 @@ export function CustomerSalesTab({ maKh, tenKh }: { maKh: string; tenKh: string 
             )}
             {mode === 'custom' && (
               <>
-                <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="rounded-md border border-slate-200 px-2 py-1.5 text-sm" />
+                <DateInput value={fromDate} onChange={setFromDate} className="rounded-md border border-slate-200 px-2 py-1.5 text-sm" ariaLabel="Từ ngày" />
                 <span className="text-slate-500">→</span>
-                <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="rounded-md border border-slate-200 px-2 py-1.5 text-sm" />
+                <DateInput value={toDate} onChange={setToDate} className="rounded-md border border-slate-200 px-2 py-1.5 text-sm" ariaLabel="Đến ngày" />
               </>
             )}
           </div>

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { RequireAuth, useAuth } from '@/components/RequireAuth';
 import { AppSidebar } from '@/components/AppSidebar';
+import { DateInput } from '@/components/DateInput';
 import { supabase } from '@/lib/supabase/client';
 import { fmtDateTimeVN } from '@/lib/time';
 
@@ -85,9 +86,9 @@ function Screen() {
             <button key={k} onClick={() => { setKieu(k); if (k !== 'tuy') setRange(rangeOf(k)); }}
               className={`rounded-full px-3 py-1 text-xs font-semibold ${kieu === k ? 'bg-[#1e3a8a] text-white' : 'bg-white ring-1 ring-slate-200'}`}>{l}</button>
           ))}
-          <input type="date" value={tu} onChange={(e) => { setKieu('tuy'); setRange([e.target.value, den]); }} className="rounded-md border border-slate-200 px-2 py-1 text-xs" />
+          <DateInput value={tu} onChange={(v) => { setKieu('tuy'); setRange([v, den]); }} className="rounded-md border border-slate-200 px-2 py-1 text-xs" ariaLabel="Từ ngày" />
           <span className="text-xs text-slate-500">→</span>
-          <input type="date" value={den} onChange={(e) => { setKieu('tuy'); setRange([tu, e.target.value]); }} className="rounded-md border border-slate-200 px-2 py-1 text-xs" />
+          <DateInput value={den} onChange={(v) => { setKieu('tuy'); setRange([tu, v]); }} className="rounded-md border border-slate-200 px-2 py-1 text-xs" ariaLabel="Đến ngày" />
           <select value={chon} onChange={(e) => setChon(e.target.value)} className="rounded-md border border-slate-200 px-2 py-1 text-xs">
             <option value="">Tất cả nhân sự</option>
             {rows.map((r) => <option key={r.user_id} value={r.user_id}>{r.ho_ten}</option>)}

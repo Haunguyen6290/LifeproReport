@@ -6,6 +6,7 @@ import { RequireAuth, useAuth } from '@/components/RequireAuth';
 import { AppSidebar } from '@/components/AppSidebar';
 import { BangTinFeed } from '@/components/BangTinFeed';
 import { OkrTree } from '@/components/OkrTree';
+import { DateInput } from '@/components/DateInput';
 import { fmtCommentTimeVN, fmtDateVN } from '@/lib/time';
 import { visibleTabIds, type DashboardTabId } from '@/lib/dashboard';
 
@@ -297,11 +298,11 @@ function TongQuanContent() {
           <div className="flex flex-wrap items-end gap-3">
             <div>
               <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-700">Từ ngày</label>
-              <input type="date" value={tu} onChange={(e) => setTu(e.target.value)} className="rounded-md border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-[#1e3a8a] focus:ring-1 focus:ring-[#1e3a8a]" />
+              <DateInput value={tu} onChange={setTu} className="rounded-md border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-[#1e3a8a] focus:ring-1 focus:ring-[#1e3a8a]" ariaLabel="Từ ngày" />
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-700">Đến ngày</label>
-              <input type="date" value={den} onChange={(e) => setDen(e.target.value)} className="rounded-md border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-[#1e3a8a] focus:ring-1 focus:ring-[#1e3a8a]" />
+              <DateInput value={den} onChange={setDen} className="rounded-md border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-[#1e3a8a] focus:ring-1 focus:ring-[#1e3a8a]" ariaLabel="Đến ngày" />
             </div>
             <span className="pb-2 text-xs text-slate-500">{tu && den ? `${fmtDateVN(tu)} → ${fmtDateVN(den)}` : '—'}</span>
           </div>

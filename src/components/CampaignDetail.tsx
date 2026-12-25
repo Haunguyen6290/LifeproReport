@@ -7,6 +7,7 @@ import { AttachmentInput } from '@/components/AttachmentInput';
 import { Combobox } from '@/components/Combobox';
 import { Dialog } from '@/components/Dialog';
 import { GrowArea } from '@/components/GrowArea';
+import { DateInput } from '@/components/DateInput';
 import { categoryItems } from '@/lib/categories';
 import { notifyTelegram } from '@/lib/notify';
 import { fmtDateVN } from '@/lib/time';
@@ -171,8 +172,8 @@ export function CampaignDetail({ id, onClose, onMarkViewed }: { id: string; onCl
               <div className="sm:col-span-2"><label className="mb-1 block text-xs font-semibold">Tên chiến dịch *</label><input value={editName} onChange={(e) => setEditName(e.target.value)} className={sel} /></div>
               <div><label className="mb-1 block text-xs font-semibold">Loại</label><select value={editType} onChange={(e) => setEditType(e.target.value)} className={sel}><option value="">—</option>{campTypes.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></div>
               <div><label className="mb-1 block text-xs font-semibold">Trạng thái</label><select value={editStatus} onChange={(e) => setEditStatus(e.target.value)} className={sel}><option value="">—</option>{campStatuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
-              <div><label className="mb-1 block text-xs font-semibold">Ngày bắt đầu</label><input type="date" value={editStart} onChange={(e) => setEditStart(e.target.value)} className={sel} /></div>
-              <div><label className="mb-1 block text-xs font-semibold">Ngày kết thúc</label><input type="date" value={editEnd} onChange={(e) => setEditEnd(e.target.value)} className={sel} /></div>
+              <div><label className="mb-1 block text-xs font-semibold">Ngày bắt đầu</label><DateInput value={editStart} onChange={setEditStart} className={sel} fullWidth /></div>
+              <div><label className="mb-1 block text-xs font-semibold">Ngày kết thúc</label><DateInput value={editEnd} onChange={setEditEnd} className={sel} fullWidth /></div>
               <div className="sm:col-span-2"><label className="mb-1 block text-xs font-semibold">Mục tiêu</label><GrowArea value={editObj} onChange={(e) => setEditObj(e.target.value)} className={sel} /></div>
               <div className="sm:col-span-2 flex justify-end gap-2"><button onClick={() => setEditing(false)} className="rounded-lg border border-slate-200 px-4 py-2 text-sm">Hủy</button><button onClick={saveEdit} disabled={busy || !editName.trim()} className="rounded-lg bg-[#1e3a8a] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1e40af] disabled:opacity-60">{busy?'Đang lưu…':'Lưu'}</button></div>
             </div>

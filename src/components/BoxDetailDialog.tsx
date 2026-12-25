@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase/client';
 import { extractDualAppLocations, getPrimaryBoxLocations, type ParsedBoxLocation } from '@/lib/box-location';
 import { useAuth } from './RequireAuth';
+import { DateInput } from './DateInput';
 
 type Box = {
   id: string;
@@ -647,20 +648,18 @@ export function BoxDetailDialog({ boxId, onClose, onUpdated }: Props) {
                       </div>
                       <div>
                         <label className="block text-xs text-slate-600 mb-1">Ngày lắp đặt</label>
-                        <input
-                          type="date"
+                        <DateInput
                           value={editForm.installation_date}
-                          onChange={(e) => setEditForm({...editForm, installation_date: e.target.value})}
+                          onChange={(v) => setEditForm({...editForm, installation_date: v})}
                           className="w-full rounded border px-2 py-1.5 text-sm"
                         />
                       </div>
                     </div>
                     <div>
                       <label className="block text-xs text-slate-600 mb-1">Bảo hành đến</label>
-                      <input
-                        type="date"
+                      <DateInput
                         value={editForm.warranty_until}
-                        onChange={(e) => setEditForm({...editForm, warranty_until: e.target.value})}
+                        onChange={(v) => setEditForm({...editForm, warranty_until: v})}
                         className="w-full rounded border px-2 py-1.5 text-sm"
                       />
                     </div>

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase/client';
 import { useAuth } from '@/components/RequireAuth';
 import { fmtCommentTimeVN } from '@/lib/time';
+import { DateInput } from '@/components/DateInput';
 
 type Loai = 'goi' | 'gap' | 'zalo' | 'khieu_nai';
 type Row = { id: string; loai: Loai; noi_dung: string; ngay: string; hen_nhac: string | null; nguoi: string; created_at: string };
@@ -118,8 +119,8 @@ export function CustomerInteractionTab({ customerId, onChanged, readOnly }: { cu
             <option value="zalo">💬 Zalo</option>
             <option value="khieu_nai">⚠️ Khiếu nại</option>
           </select>
-          <input type="date" value={ngay} onChange={(e) => setNgay(e.target.value)} className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm" />
-          <input type="date" value={hen} onChange={(e) => setHen(e.target.value)} title="Hẹn nhắc lại" className="flex-1 min-w-[140px] rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm" />
+          <DateInput value={ngay} onChange={setNgay} className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm" ariaLabel="Ngày tương tác" />
+          <DateInput value={hen} onChange={setHen} title="Hẹn nhắc lại" placeholder="Hẹn nhắc (dd/mm/yyyy)" className="min-w-[140px] rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm" ariaLabel="Hẹn nhắc lại" />
           <button onClick={save} disabled={saving || !text.trim()} className="rounded-md bg-[#1e3a8a] px-4 py-1.5 text-sm font-semibold text-white disabled:opacity-50">Lưu</button>
         </div>
       </div>

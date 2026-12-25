@@ -8,6 +8,7 @@ import { PlanCard } from '@/components/PlanCard';
 import { ReportDialog, type ReportData } from '@/components/ReportDialog';
 import { ReportCard } from '@/components/ReportCard';
 import { Selectable } from '@/components/Selectable';
+import { DateInput } from '@/components/DateInput';
 import { weekBounds, deadlineKH, deadlineBC, isLate } from '@/lib/week';
 import { fmtCommentTimeVN, fmtDateVN } from '@/lib/time';
 
@@ -204,14 +205,14 @@ function Screen() {
             {tuanMode === 'custom' && (
               <div>
                 <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-700">Ngày bất kỳ trong tuần</label>
-                <input
-                  type="date"
+                <DateInput
                   value={customPick}
-                  onChange={(e) => {
-                    setCustomPick(e.target.value);
-                    if (e.target.value) onWeekChange(e.target.value);
+                  onChange={(v) => {
+                    setCustomPick(v);
+                    if (v) onWeekChange(v);
                   }}
                   className="rounded-md border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-[#1e3a8a] focus:ring-1 focus:ring-[#1e3a8a]"
+                  ariaLabel="Ngày bất kỳ trong tuần"
                 />
               </div>
             )}

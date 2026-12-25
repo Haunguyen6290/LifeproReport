@@ -5,6 +5,7 @@ import { useAuth } from '@/components/RequireAuth';
 import { Dialog } from '@/components/Dialog';
 import { GrowArea } from '@/components/GrowArea';
 import { SingleCombobox } from '@/components/SingleCombobox';
+import { DateInput } from '@/components/DateInput';
 import { validateKRs, warnObjective, periodLabel } from '@/lib/okr';
 import { loadOkrTemplates, type OkrTemplate } from '@/lib/okr-templates';
 import { notifyTelegram } from '@/lib/notify';
@@ -260,8 +261,8 @@ export function OkrDialog({
     <Dialog open={open} onClose={onClose} title={isCompany ? 'Tạo OKR công ty' : 'Tạo OKR cá nhân'}>
       <div className="grid gap-4">
         <div className="grid gap-2 sm:grid-cols-2">
-          <div><label className={LABEL}>Từ ngày *</label><input type="date" value={tu} onChange={(e) => setTu(e.target.value)} className={sel} /></div>
-          <div><label className={LABEL}>Đến ngày *</label><input type="date" value={den} onChange={(e) => setDen(e.target.value)} className={sel} /></div>
+          <div><label className={LABEL}>Từ ngày *</label><DateInput value={tu} onChange={setTu} className={sel} fullWidth /></div>
+          <div><label className={LABEL}>Đến ngày *</label><DateInput value={den} onChange={setDen} className={sel} fullWidth /></div>
         </div>
         <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
           Kỳ: {tu && den ? periodLabel(tu, den) : '—'}

@@ -7,6 +7,7 @@ import { fmtDot, parseDot } from '@/lib/ho-tro-xuat-hoa-don/calc';
 import { calcGiaChua, calcGiaDa, suggestInvoice, type SuggestInvRow } from '@/lib/ho-tro-xuat-hoa-don/suggest';
 import { buildSoTonExportSheets, THUC_EXPORT_HEADERS, THUE_EXPORT_HEADERS } from '@/lib/ho-tro-xuat-hoa-don/ton-export';
 import { CapCombobox } from '@/components/CapCombobox';
+import { DateInput } from '@/components/DateInput';
 
 const fmt = (n: number | string) => {
   const v = typeof n === 'string' ? parseDot(n) : Number(n || 0);
@@ -763,7 +764,7 @@ function Screen() {
           <h1 className="text-2xl font-bold tracking-tight text-[#0f2a4a]">Hỗ trợ xuất hóa đơn</h1>
           <div className="flex items-center gap-2">
             <label className="text-xs font-semibold text-slate-600">Ngày</label>
-            <input type="date" value={ngay} onChange={(e) => setNgay(e.target.value)} className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm" />
+            <DateInput value={ngay} onChange={setNgay} className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm" ariaLabel="Ngày" />
           </div>
         </div>
 
@@ -1374,8 +1375,8 @@ function Screen() {
                       </div>;
                     })()}
                   </div>
-                  <label className="text-xs text-slate-600">Từ ngày</label><input type="date" value={khTu} onChange={(e) => setKhTu(e.target.value)} className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm" />
-                  <label className="text-xs text-slate-600">Đến ngày</label><input type="date" value={khDen} onChange={(e) => setKhDen(e.target.value)} className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm" />
+                  <label className="text-xs text-slate-600">Từ ngày</label><DateInput value={khTu} onChange={setKhTu} className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm" ariaLabel="Từ ngày" />
+                  <label className="text-xs text-slate-600">Đến ngày</label><DateInput value={khDen} onChange={setKhDen} className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm" ariaLabel="Đến ngày" />
                   <button onClick={xemKhach} className="rounded-lg bg-[#1e3a8a] px-4 py-1.5 text-sm font-semibold text-white">Xem sổ chi tiết</button>
                   {khachDebt != null && (khachDebt.con_thieu == null
                     ? <span className="ml-2 rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-800">Không có công nợ trước ngày mốc {fmtD(khachDebt.moc)}</span>
@@ -1593,18 +1594,18 @@ function Screen() {
                     </option>
                   ))}
                 </select>
-                <input
-                  type="date"
+                <DateInput
                   value={amisTu}
-                  onChange={(e) => setAmisTu(e.target.value)}
+                  onChange={setAmisTu}
                   className="rounded-md border border-slate-200 px-3 py-1.5 text-sm"
+                  ariaLabel="Từ ngày AMIS"
                 />
                 <span className="text-xs text-slate-500">→</span>
-                <input
-                  type="date"
+                <DateInput
                   value={amisDen}
-                  onChange={(e) => setAmisDen(e.target.value)}
+                  onChange={setAmisDen}
                   className="rounded-md border border-slate-200 px-3 py-1.5 text-sm"
+                  ariaLabel="Đến ngày AMIS"
                 />
                 <button
                   onClick={loadAmis}

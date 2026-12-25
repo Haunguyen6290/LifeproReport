@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { RequireAuth } from '@/components/RequireAuth';
 import { AppSidebar } from '@/components/AppSidebar';
+import { DateInput } from '@/components/DateInput';
 import { supabase } from '@/lib/supabase/client';
 import * as XLSX from 'xlsx';
 import * as echarts from 'echarts';
@@ -814,10 +815,10 @@ function DashboardInner() {
             {/* Dòng dưới gộp cùng dòng: Từ → Đến + Chạy */}
             <span className="mx-2 h-4 w-px bg-[#e2e8f0]" aria-hidden />
             <span className="text-xs font-semibold text-[#64748b]">Từ</span>
-            <input type="date" value={fromDate} onChange={(e) => onChangeFrom(e.target.value)} className={sel} />
+            <DateInput value={fromDate} onChange={onChangeFrom} className={sel} ariaLabel="Từ ngày" />
             <span className="text-[#64748b]">→</span>
             <span className="text-xs font-semibold text-[#64748b]">Đến</span>
-            <input type="date" value={toDate} onChange={(e) => onChangeTo(e.target.value)} className={sel} />
+            <DateInput value={toDate} onChange={onChangeTo} className={sel} ariaLabel="Đến ngày" />
             <button onClick={() => runQuery()} disabled={loading || !fromDate || !toDate} className="rounded-lg bg-[#0d6efd] px-5 py-1.5 text-sm font-semibold text-white hover:bg-[#0f2a4a] disabled:opacity-60">
               {loading ? 'Đang chạy…' : 'Chạy báo cáo'}
             </button>

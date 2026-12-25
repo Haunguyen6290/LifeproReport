@@ -4,6 +4,7 @@ import { supabase } from '@/lib/supabase/client';
 import { RequireAuth, useAuth } from '@/components/RequireAuth';
 import { AppSidebar } from '@/components/AppSidebar';
 import { AdminTabs } from '@/components/AdminTabs';
+import { DateInput } from '@/components/DateInput';
 import { Avatar } from '@/components/Avatar';
 import { fmtDateTimeVN } from '@/lib/time';
 
@@ -81,8 +82,8 @@ function Screen() {
         <div className={`${card} mb-4 flex flex-wrap gap-2`}>
           <input value={actor} onChange={(e) => setActor(e.target.value)} placeholder="Người…" className={`${sel} min-w-[140px]`} />
           <input value={action} onChange={(e) => setAction(e.target.value)} placeholder="Hành động…" className={`${sel} min-w-[160px]`} />
-          <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className={sel} aria-label="Từ ngày" />
-          <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className={sel} aria-label="Đến ngày" />
+          <DateInput value={from} onChange={setFrom} className={sel} ariaLabel="Từ ngày" />
+          <DateInput value={to} onChange={setTo} className={sel} ariaLabel="Đến ngày" />
           <button onClick={load} className="rounded-md bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--color-primary-hover)]">Lọc</button>
         </div>
         <div className={card}>
