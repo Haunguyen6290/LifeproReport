@@ -329,7 +329,7 @@ function Screen() {
 
   useEffect(() => { loadDm(); loadCaps(); loadKhachList(); }, []);
   useEffect(() => {
-    loadSoTon(activeSoTonKho);
+    if (ngay) loadSoTon(activeSoTonKho);
   }, [ngay, activeSoTonKho]);
   useEffect(() => {
     setTonPreview(null);

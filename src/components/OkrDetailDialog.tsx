@@ -151,11 +151,11 @@ export function OkrDetailDialog({ okr, onClose, onDone, onRefresh, canManage, re
               <div className="mt-2 grid gap-2 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-700">Từ ngày *</label>
-                  <DateInput value={editTu} onChange={setEditTu} className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-[#1e3a8a] focus:ring-1 focus:ring-[#1e3a8a]" />
+                  <DateInput value={editTu} onChange={setEditTu} className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-[#1e3a8a] focus:ring-1 focus:ring-[#1e3a8a]" ariaLabel="Từ ngày" />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-700">Đến ngày *</label>
-                  <DateInput value={editDen} onChange={setEditDen} className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-[#1e3a8a] focus:ring-1 focus:ring-[#1e3a8a]" />
+                  <DateInput value={editDen} onChange={setEditDen} className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-[#1e3a8a] focus:ring-1 focus:ring-[#1e3a8a]" ariaLabel="Đến ngày" />
                 </div>
               </div>
               {editMsg && <p className="mt-1 text-xs text-red-600">{editMsg}</p>}

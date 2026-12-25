@@ -33,6 +33,9 @@ describe('dateParse — Odoo-style smart date completion', () => {
     expect(parseSmartDate('15112026', ref)).toBe('2026-11-15');
     expect(parseSmartDate('2026-12-25', ref)).toBe('2026-12-25');
     expect(parseSmartDate('2026/3/5', ref)).toBe('2026-03-05');
+    expect(parseSmartDate('2026-12-25T10:30:00Z', ref)).toBe('2026-12-25');
+    expect(parseSmartDate('2026-12-25 10:30:00', ref)).toBe('2026-12-25');
+    expect(parseSmartDate('29/02/2000', ref)).toBe('2000-02-29'); // năm chia hết 400 nhuận
   });
 
   it('từ chối ngày không tồn tại, năm thiếu chữ số, dấu phân tách lặp hoặc chuỗi rác', () => {
@@ -50,10 +53,13 @@ describe('dateParse — Odoo-style smart date completion', () => {
     expect(parseSmartDate('15112', ref)).toBeNull(); // 5 chữ số
     expect(parseSmartDate('1511202', ref)).toBeNull(); // 7 chữ số
     expect(parseSmartDate('15//11', ref)).toBeNull(); // dấu / lặp
+    expect(parseSmartDate('00/00/0000', ref)).toBeNull();
+    expect(parseSmartDate('29/02/1900', ref)).toBeNull(); // thế kỷ không nhuận
+    expect(parseSmartDate('15/11/3000', ref)).toBeNull(); // năm > 2999
     expect(parseSmartDate('abc', ref)).toBeNull();
   });
 
-  it('formatDateTyping giữ nguyên cấu trúc khi gõ dấu /, gõ dư số và dán ISO', () => {
+  it('formatDateTyping giữ nguyên cấu trúc khi gõ dấu /, gõ dư số, xóa Backspace và dán ISO/timestamp', () => {
     expect(formatDateTyping('5/')).toBe('05/');
     expect(formatDateTyping('15/')).toBe('15/');
     expect(formatDateTyping('05/3/')).toBe('05/03/');
@@ -64,6 +70,12 @@ describe('dateParse — Odoo-style smart date completion', () => {
     expect(formatDateTyping('5/111')).toBe('5/11/1');
     expect(formatDateTyping('05/032')).toBe('05/03/2');
     expect(formatDateTyping('2026-12-25')).toBe('25/12/2026');
+    expect(formatDateTyping(' 2026-12-25 ')).toBe('25/12/2026');
+    expect(formatDateTyping('2026-12-25T10:30:00Z')).toBe('25/12/2026');
+    expect(formatDateTyping('2026-12-25 10:30:00')).toBe('25/12/2026');
+    expect(formatDateTyping('05')).toBe('05');
+    expect(formatDateTyping('05/03')).toBe('05/03');
+    expect(formatDateTyping('/')).toBe('');
     expect(formatDateTyping('1511')).toBe('15/11');
     expect(formatDateTyping('15112026')).toBe('15/11/2026');
   });

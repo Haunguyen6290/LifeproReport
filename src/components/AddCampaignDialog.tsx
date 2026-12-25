@@ -49,8 +49,8 @@ export function AddCampaignDialog({ open, onClose, onDone }: { open: boolean; on
         <div className="sm:col-span-2"><label className={LABEL}>Tên chiến dịch *</label><input value={name} onChange={(e) => setName(e.target.value)} className={sel} /></div>
         <div><label className={LABEL}>Loại</label><select value={typeId} onChange={(e) => setTypeId(e.target.value)} className={sel}><option value="">—</option>{types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></div>
         <div><label className={LABEL}>Trạng thái</label><select value={statusId} onChange={(e) => setStatusId(e.target.value)} className={sel}><option value="">—</option>{statuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
-        <div><label className={LABEL}>Ngày bắt đầu</label><DateInput value={start} onChange={setStart} className={sel} fullWidth /></div>
-        <div><label className={LABEL}>Ngày kết thúc</label><DateInput value={end} onChange={setEnd} className={sel} fullWidth /></div>
+        <div><label className={LABEL}>Ngày bắt đầu</label><DateInput value={start} onChange={setStart} className={sel} fullWidth ariaLabel="Ngày bắt đầu" /></div>
+        <div><label className={LABEL}>Ngày kết thúc</label><DateInput value={end} onChange={setEnd} className={sel} fullWidth ariaLabel="Ngày kết thúc" /></div>
         <div className="sm:col-span-2"><label className={LABEL}>Mục tiêu (Objective)</label><GrowArea value={obj} onChange={(e) => setObj(e.target.value)} className={sel} placeholder="VD: Doanh số 60–100tr/tháng" /></div>
       </div>
       <div className="mt-4 flex justify-end"><button onClick={create} disabled={busy || !name.trim()} className="rounded-lg bg-[#1e3a8a] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[#1e40af] disabled:opacity-60">{busy ? 'Đang tạo…' : 'Tạo chiến dịch'}</button></div>

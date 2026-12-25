@@ -31,7 +31,7 @@ export function vnToIso(vn: string): string | null {
  */
 export function formatDateTyping(raw: string): string {
   const trimmed = raw.trim();
-  const isoPaste = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(trimmed);
+  const isoPaste = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T\s]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/.exec(trimmed);
   if (isoPaste) {
     const valid = buildValidIso(Number(isoPaste[3]), Number(isoPaste[2]), Number(isoPaste[1]));
     if (valid) return isoToVn(valid);
@@ -87,7 +87,7 @@ export function parseSmartDate(raw: string, refDate: Date = new Date()): string 
   const s = raw.trim();
   if (!s) return null;
 
-  const isoMatch = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(s);
+  const isoMatch = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T\s]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/.exec(s);
   if (isoMatch) {
     return buildValidIso(Number(isoMatch[3]), Number(isoMatch[2]), Number(isoMatch[1]));
   }

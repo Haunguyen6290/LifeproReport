@@ -39,7 +39,7 @@ export function DoiChieuDialog({ open, maKh, tenKh, onClose }: Props) {
 
   // Auto load khi mở dialog hoặc đổi khách/kỳ — có abort để không đè dữ liệu cũ
   useEffect(() => {
-    if (!open || !maKh) return;
+    if (!open || !maKh || !tu || !den) return;
     const ctrl = new AbortController();
     let cancelled = false;
     const t = setTimeout(async () => {

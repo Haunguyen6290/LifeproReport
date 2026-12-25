@@ -229,7 +229,7 @@ export function WarehouseDialog({
           </div>
           <div>
             <label className={LABEL}>Ngày *</label>
-            <DateInput value={ngay} onChange={setNgay} className={sel} fullWidth />
+            <DateInput value={ngay} onChange={setNgay} className={sel} fullWidth ariaLabel="Ngày" />
           </div>
         </div>
 

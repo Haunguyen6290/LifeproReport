@@ -261,8 +261,8 @@ export function OkrDialog({
     <Dialog open={open} onClose={onClose} title={isCompany ? 'Tạo OKR công ty' : 'Tạo OKR cá nhân'}>
       <div className="grid gap-4">
         <div className="grid gap-2 sm:grid-cols-2">
-          <div><label className={LABEL}>Từ ngày *</label><DateInput value={tu} onChange={setTu} className={sel} fullWidth /></div>
-          <div><label className={LABEL}>Đến ngày *</label><DateInput value={den} onChange={setDen} className={sel} fullWidth /></div>
+          <div><label className={LABEL}>Từ ngày *</label><DateInput value={tu} onChange={setTu} className={sel} fullWidth ariaLabel="Từ ngày" /></div>
+          <div><label className={LABEL}>Đến ngày *</label><DateInput value={den} onChange={setDen} className={sel} fullWidth ariaLabel="Đến ngày" /></div>
         </div>
         <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
           Kỳ: {tu && den ? periodLabel(tu, den) : '—'}

@@ -77,7 +77,7 @@ export function FinanceSettingsPanel() {
   }
 
   async function doRebase() {
-    if (!rebaseDate) return;
+    if (!rebaseDate) { setRebaseMsg('Vui lòng nhập ngày mốc mới hợp lệ.'); return; }
     if (!confirm(`Dồn số dư gốc toàn công ty sang mốc ${rebaseDate}? Thao tác này sẽ cập nhật số dư đầu kỳ của tất cả khách hàng.`)) return;
     setBusy(true); setRebaseMsg('');
     try {
@@ -130,7 +130,8 @@ export function FinanceSettingsPanel() {
   }
 
   async function guiSoDu(mode: 'preview' | 'commit') {
-    if (!obFile || !obMoc) return;
+    if (!obFile) return;
+    if (!obMoc) { setObMsg('Vui lòng nhập ngày mốc hợp lệ.'); return; }
     setBusy(true); setObMsg('');
     if (mode === 'preview') setObPreview(null);
     try {
@@ -235,7 +236,7 @@ export function FinanceSettingsPanel() {
             {obFile ? `📄 ${obFile.name}` : '📂 Chọn file Excel'}
             <input type="file" accept=".xlsx,.xls" className="hidden" onChange={(e) => { setObFile(e.target.files?.[0] ?? null); setObPreview(null); setObMsg(''); e.target.value = ''; }} />
           </label>
-          <button onClick={() => guiSoDu('preview')} disabled={busy || !obFile || !obMoc} className="rounded-md bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--color-primary-hover)] disabled:opacity-60">
+          <button onClick={() => guiSoDu('preview')} disabled={busy || !obFile} className="rounded-md bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--color-primary-hover)] disabled:opacity-60">
             {busy ? 'Đang đọc…' : 'Kiểm tra file'}
           </button>
         </div>
@@ -299,7 +300,7 @@ export function FinanceSettingsPanel() {
             <label className="mb-1 block text-xs font-semibold text-slate-600">Ngày mốc mới</label>
             <DateInput value={rebaseDate} onChange={setRebaseDate} className={sel} ariaLabel="Ngày mốc mới" />
           </div>
-          <button onClick={doRebase} disabled={busy || !rebaseDate} className="rounded-md bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--color-primary-hover)] disabled:opacity-60">
+          <button onClick={doRebase} disabled={busy} className="rounded-md bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--color-primary-hover)] disabled:opacity-60">
             {busy ? 'Đang xử lý…' : 'Dồn mốc số dư gốc'}
           </button>
         </div>

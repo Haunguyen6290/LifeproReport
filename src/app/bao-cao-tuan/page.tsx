@@ -77,7 +77,7 @@ function Screen() {
     const now = new Date();
     if (mode === 'this') setWeekBounds(weekBounds(now));
     else if (mode === 'last') setWeekBounds(weekBounds(new Date(shiftDate(now.toISOString().slice(0, 10), -7) + 'T00:00:00Z')));
-    else setWeekBounds(weekBounds(new Date(customPick + 'T00:00:00Z')));
+    else if (customPick) setWeekBounds(weekBounds(new Date(customPick + 'T00:00:00Z')));
   }
 
   function onWeekChange(newTu: string) {

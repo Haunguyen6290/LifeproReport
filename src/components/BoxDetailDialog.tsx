@@ -652,6 +652,7 @@ export function BoxDetailDialog({ boxId, onClose, onUpdated }: Props) {
                           value={editForm.installation_date}
                           onChange={(v) => setEditForm({...editForm, installation_date: v})}
                           className="w-full rounded border px-2 py-1.5 text-sm"
+                          ariaLabel="Ngày lắp đặt"
                         />
                       </div>
                     </div>
@@ -661,6 +662,7 @@ export function BoxDetailDialog({ boxId, onClose, onUpdated }: Props) {
                         value={editForm.warranty_until}
                         onChange={(v) => setEditForm({...editForm, warranty_until: v})}
                         className="w-full rounded border px-2 py-1.5 text-sm"
+                        ariaLabel="Bảo hành đến"
                       />
                     </div>
                     <div>

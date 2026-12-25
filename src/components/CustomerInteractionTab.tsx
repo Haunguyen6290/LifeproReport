@@ -120,7 +120,7 @@ export function CustomerInteractionTab({ customerId, onChanged, readOnly }: { cu
             <option value="khieu_nai">⚠️ Khiếu nại</option>
           </select>
           <DateInput value={ngay} onChange={setNgay} className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm" ariaLabel="Ngày tương tác" />
-          <DateInput value={hen} onChange={setHen} title="Hẹn nhắc lại" placeholder="Hẹn nhắc (dd/mm/yyyy)" className="min-w-[140px] rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm" ariaLabel="Hẹn nhắc lại" />
+          <DateInput value={hen} onChange={setHen} title="Hẹn nhắc lại" placeholder="Hẹn nhắc" wrapperClassName="flex-1 min-w-[140px]" fullWidth className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm" ariaLabel="Hẹn nhắc lại" />
           <button onClick={save} disabled={saving || !text.trim()} className="rounded-md bg-[#1e3a8a] px-4 py-1.5 text-sm font-semibold text-white disabled:opacity-50">Lưu</button>
         </div>
       </div>
