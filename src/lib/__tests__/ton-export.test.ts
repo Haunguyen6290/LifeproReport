@@ -72,4 +72,16 @@ describe('buildSoTonExportSheets', () => {
     expect(thueRows).toEqual([]);
     expect(thucRows).toEqual([]);
   });
+
+  it('filters DoiChieu_MaThuc strictly to codes present in thucPerMa of the selected warehouse', () => {
+    const dmThuc = [
+      { ma_thuc: 'HCM-01', ten_thuc: 'Hàng SG', cap1: 'C1', cap2: '' },
+      { ma_thuc: 'HN-ONLY', ten_thuc: 'Hàng chỉ có ở HN', cap1: 'C2', cap2: '' },
+    ];
+    const thucPerMa = { 'HCM-01': 12 };
+    const { thucRows } = buildSoTonExportSheets([], dmThuc, thucPerMa);
+    expect(thucRows).toHaveLength(1);
+    expect(thucRows[0]['Mã thực']).toBe('HCM-01');
+    expect(thucRows[0]['Tồn thực 1']).toBe(12);
+  });
 });

@@ -78,10 +78,15 @@ export function buildSoTonExportSheets(
     if (k2 && !byCap2.has(k2)) byCap2.set(k2, s);
   }
 
-  // Cộng tồn thực theo cap1/cap2 trực tiếp từ thucPerMa để không bị 0 với mã thực lẻ cặp DM Thuế
+  const hasThucFilter = Object.keys(thucPerMa).length > 0;
+  const scopedDmThuc = hasThucFilter
+    ? dmThuc.filter((d) => Object.prototype.hasOwnProperty.call(thucPerMa, d.ma_thuc))
+    : dmThuc;
+
+  // Cộng tồn thực theo cap1/cap2 trực tiếp từ thucPerMa (đã lọc theo đúng kho)
   const thucCap1Direct = new Map<string, number>();
   const thucCap2Direct = new Map<string, number>();
-  for (const d of dmThuc) {
+  for (const d of scopedDmThuc) {
     const sl = Number(thucPerMa[d.ma_thuc] ?? 0);
     const k1 = String(d.cap1 ?? '').trim().toUpperCase();
     const k2 = String(d.cap2 ?? '').trim().toUpperCase();
@@ -89,7 +94,7 @@ export function buildSoTonExportSheets(
     if (k2) thucCap2Direct.set(k2, (thucCap2Direct.get(k2) ?? 0) + sl);
   }
 
-  const thucRows = dmThuc.map((d) => {
+  const thucRows = scopedDmThuc.map((d) => {
     const c1Key = String(d.cap1 ?? '').trim().toUpperCase();
     const c2Key = String(d.cap2 ?? '').trim().toUpperCase();
     const s1 = c1Key ? byCap1.get(c1Key) : undefined;

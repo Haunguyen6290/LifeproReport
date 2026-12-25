@@ -544,10 +544,13 @@ function Screen() {
     setGoiyErr('');
     const nextSeed = goiySeed + 1;
     setGoiySeed(nextSeed);
+    // Chỉ cho gợi ý các mã thuế thuộc đúng kho đang xuất (có trong soTon của kho đó)
+    const khoMaSet = new Set(soTon.map((s) => s.ma_thue));
+    const scopedDmThue = khoMaSet.size > 0 ? dmThue.filter((d) => khoMaSet.has(d.ma_thue)) : dmThue;
     const res = suggestInvoice({
       target,
       inv,
-      dmThue,
+      dmThue: scopedDmThue,
       soTon,
       khachRows,
       forKhach,
@@ -1221,10 +1224,18 @@ function Screen() {
                 </div>
               )}
               <div className="mt-2 mb-2 flex items-center gap-2">
-                <div className="flex gap-1 rounded-lg bg-slate-100 p-1">
-                  <button onClick={() => setTonTab('thue')} className={`rounded-md px-3 py-1 text-xs font-bold ${tonTab === 'thue' ? 'bg-white shadow text-[#0f2a4a]' : 'text-slate-500'}`}>Tồn thuế ({dmThue.length})</button>
-                  <button onClick={() => setTonTab('thuc')} className={`rounded-md px-3 py-1 text-xs font-bold ${tonTab === 'thuc' ? 'bg-white shadow text-[#0f2a4a]' : 'text-slate-500'}`}>Tồn thực ({dmThuc.length})</button>
-                </div>
+                {(() => {
+                  const hasThucFilter = Object.keys(thucPerMa).length > 0;
+                  const scopedThucCount = hasThucFilter
+                    ? dmThuc.filter((d) => Object.prototype.hasOwnProperty.call(thucPerMa, d.ma_thuc)).length
+                    : 0;
+                  return (
+                    <div className="flex gap-1 rounded-lg bg-slate-100 p-1">
+                      <button onClick={() => setTonTab('thue')} className={`rounded-md px-3 py-1 text-xs font-bold ${tonTab === 'thue' ? 'bg-white shadow text-[#0f2a4a]' : 'text-slate-500'}`}>Tồn thuế ({soTon.length})</button>
+                      <button onClick={() => setTonTab('thuc')} className={`rounded-md px-3 py-1 text-xs font-bold ${tonTab === 'thuc' ? 'bg-white shadow text-[#0f2a4a]' : 'text-slate-500'}`}>Tồn thực ({scopedThucCount})</button>
+                    </div>
+                  );
+                })()}
               </div>
               {tonTab === 'thue' ? (
               <div className="overflow-auto rounded-lg border border-slate-200 max-h-[600px]">
@@ -1254,12 +1265,16 @@ function Screen() {
                       const k2 = String(s.cap2 ?? '').trim().toUpperCase();
                       if (k2 && !cap2Map.has(k2)) cap2Map.set(k2, s);
                     }
+                    const hasThucFilter = Object.keys(thucPerMa).length > 0;
+                    const scopedDmThuc = hasThucFilter
+                      ? dmThuc.filter((d) => Object.prototype.hasOwnProperty.call(thucPerMa, d.ma_thuc))
+                      : [];
                     const thucCap1Direct = new Map<string, number>();
-                    for (const x of dmThuc) {
+                    for (const x of scopedDmThuc) {
                       const k1 = String(x.cap1 ?? '').trim().toUpperCase();
                       if (k1) thucCap1Direct.set(k1, (thucCap1Direct.get(k1) ?? 0) + Number(thucPerMa[x.ma_thuc] ?? 0));
                     }
-                    const rows = dmThuc.filter((d) => !qTon || d.ma_thuc.toLowerCase().includes(qTon.toLowerCase()) || d.ten_thuc.toLowerCase().includes(qTon.toLowerCase()) || d.cap1.toLowerCase().includes(qTon.toLowerCase()) || d.cap2.toLowerCase().includes(qTon.toLowerCase())).slice(0, 600);
+                    const rows = scopedDmThuc.filter((d) => !qTon || d.ma_thuc.toLowerCase().includes(qTon.toLowerCase()) || d.ten_thuc.toLowerCase().includes(qTon.toLowerCase()) || d.cap1.toLowerCase().includes(qTon.toLowerCase()) || d.cap2.toLowerCase().includes(qTon.toLowerCase())).slice(0, 600);
                     return rows.map((d) => {
                       const k1 = String(d.cap1 ?? '').trim().toUpperCase();
                       const k2 = String(d.cap2 ?? '').trim().toUpperCase();

@@ -128,6 +128,7 @@ export async function GET(req: NextRequest) {
   }
 
   const rows = thueRes.data
+    .filter((d) => thueByMa.has(d.ma_thue))
     .map((d) => {
       const cap1U = String(d.cap1 || '').trim().toUpperCase();
       const cap2U = String(d.cap2 || '').trim().toUpperCase();
